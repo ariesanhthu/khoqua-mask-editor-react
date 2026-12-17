@@ -1,0 +1,21 @@
+{
+  "name": "mask-editor-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server (stdio) to inspect and edit Bitter Melon annotation polygons through the app's HTTP API.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types --no-warnings --loader ../../annotation-tool/scripts/resolve-typescript.mjs src/server.ts",
+    "test": "node --experimental-strip-types --no-warnings --loader ../../annotation-tool/scripts/resolve-typescript.mjs --test --test-concurrency=1 test/*.test.ts",
+    "typecheck": "node ../../annotation-tool/node_modules/typescript/bin/tsc -p .",
+    "guide:sync": "node --experimental-strip-types --no-warnings --loader ../../annotation-tool/scripts/resolve-typescript.mjs scripts/sync-agent-guide.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "sharp": "^0.35.6",
+    "zod": "^3.25.76"
+  }
+}

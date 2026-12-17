@@ -14,3 +14,9 @@ annotation-tool/.env*
 # cloudflare wrangler
 .wrangler/
 .dev.vars*
+
+# agent/tool runtime state (oh-my-claudecode hooks, crash dumps, pid files, saved build logs)
+.omc/
+*.stackdump
+*.pid
+*.build.log

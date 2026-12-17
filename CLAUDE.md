@@ -25,11 +25,12 @@ Docs are written in Vietnamese. Reply in the language the user writes in; keep c
 │   ├── docs/              engineering docs — keep in sync with code
 │   └── artifacts/         local exports/backups, gitignored, never commit
 ├── docs/                  product specs, UI style guide, prelabel/Vercel notes
+├── mcp/mask-editor/       stdio MCP for agents: view masks, find suspect polygons, plan/apply/undo polygon edits via the app API
 ├── cloudflare/            Worker + wrangler.jsonc that fronts the app container (not deployed yet)
 ├── drive/                 source prelabel dataset — do not delete or revert
 ├── scripts/               Python dataset conversion (+ tests)
 ├── .github/workflows/     Vercel CI/CD (test → typecheck → build → deploy)
-└── .mcp.json              project MCP servers (Cloudflare)
+└── .mcp.json              project MCP servers (Cloudflare, mask-editor)
 ```
 
 ## Commands (run in `annotation-tool/`, or from root via `npm run <name>`)
@@ -43,8 +44,10 @@ Docs are written in Vietnamese. Reply in the language the user writes in; keep c
 | `npm run build` | Production build |
 | `node scripts/canvas-browser-check.mjs http://localhost:3217` | Headless-Chrome check of canvas interactions on the synthetic `/canvas-browser-check` page (start an isolated dev server first; see the script header) |
 
+Mask Editor MCP (`mcp/mask-editor/`, own package, not part of the 4 gates): `npm test` and `npm run typecheck` inside it; `node mcp/mask-editor/e2e/run-e2e.mjs` from the root runs it end-to-end against an isolated PGlite copy on port 3263. Docs: `annotation-tool/docs/MASK_EDITOR_MCP.md`.
+
 The 4 gates (typecheck, test, lint, build) must pass before any deploy; CI runs test → typecheck → build.
-Baseline on 2026-11-17 (completed-only Home export added; existing Trim/Line Split kept): typecheck clean, lint clean, build ok, 359 tests in 36 files pass, `canvas-browser-check` 81/81 (double-click completion counted on pointerdown, real click sequences 1-2-3; Paint (−) works next to self-touching masks; 2-point line split with pending cuts in `mask-cut.ts`; left-sidebar minimap; brightness/unsharp display adjustments). Completed ZIP browser flow passed on isolated synthetic data for ADMIN/ANNOTATOR/REVIEWER. Update 2026-11-24 (per-image assignment, `/review` page with Xanh – Đỏ / Nóng – Lạnh overlay, see `annotation-tool/docs/REVIEW_AND_ASSIGNMENT.md`): 387 tests in 39 files, `canvas-browser-check` 83/84 — the one red check is the 2026-11-17 second-cut scenario hitting the 500 ms post-completion click guard (passes 84/84 with +300 ms in a scratch copy; awaiting user decision). Update 2026-11-25 (editor Review tab: "‹ Quay lại" → Review, Đạt straight from Bản nháp only with a valid own lock token, see `REVIEW_AND_ASSIGNMENT.md` §4b): 392 tests in 39 files, `canvas-browser-check` 83/84 (same single red check), isolated editor Review-tab E2E 30/30. A regression from this baseline is yours to fix or report.
+Baseline on 2026-11-17 (completed-only Home export added; existing Trim/Line Split kept): typecheck clean, lint clean, build ok, 359 tests in 36 files pass, `canvas-browser-check` 81/81 (double-click completion counted on pointerdown, real click sequences 1-2-3; Paint (−) works next to self-touching masks; 2-point line split with pending cuts in `mask-cut.ts`; left-sidebar minimap; brightness/unsharp display adjustments). Completed ZIP browser flow passed on isolated synthetic data for ADMIN/ANNOTATOR/REVIEWER. Update 2026-11-24 (per-image assignment, `/review` page with Xanh – Đỏ / Nóng – Lạnh overlay, see `annotation-tool/docs/REVIEW_AND_ASSIGNMENT.md`): 387 tests in 39 files, `canvas-browser-check` 83/84 — the one red check is the 2026-11-17 second-cut scenario hitting the 500 ms post-completion click guard (passes 84/84 with +300 ms in a scratch copy; awaiting user decision). Update 2026-11-25 (editor Review tab: "‹ Quay lại" → Review, Đạt straight from Bản nháp only with a valid own lock token, see `REVIEW_AND_ASSIGNMENT.md` §4b): 392 tests in 39 files, `canvas-browser-check` 83/84 (same single red check), isolated editor Review-tab E2E 30/30. Update 2026-11-30 (Paint (−): open line = cut, closed = subtract, start point forced onto a boundary, split pieces get new labels; see `annotation-tool/docs/PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md`): 430 tests in 42 files (with Agent A's Home work), `canvas-browser-check` 90/90. Update 2026-12-01 (Paint (−) cut splits every mask the line crosses boundary-to-boundary; a cut may start on a pending line; 500 ms guard kept): 438 tests in 42 files, `canvas-browser-check` 93/93. A regression from this baseline is yours to fix or report.
 
 ## Non-negotiable rules (summary — full text in ENGINEERING_POLICY.md)
 
@@ -55,6 +58,10 @@ Baseline on 2026-11-17 (completed-only Home export added; existing Trim/Line Spl
 5. **Preserve user-confirmed invariants** (save policy, lock model, “chấm điểm” = click a point, Drive written only by the Home button, mouse mapping in Select, Ctrl+Z removes one point at a time while drawing a polygon, non-admins see only their assigned groups, manifest import stays the default format next to COCO 1.0). See `EDITOR_PIPELINE.md` and `annotation-tool/docs/GROUPS_AND_IMPORT.md`.
 6. **Minimal diffs.** Read code first, change only what is needed, keep existing logic and the user's uncommitted edits (the working tree is dirty by design). No sweeping rewrites of `editor-canvas.tsx` / `editor-workspace.tsx`.
 7. **Git/deploy only on request.** Do not commit, push, deploy or run Vercel/Cloudflare mutations unless asked. Never `--no-verify`, never force-push, never revert `drive/`.
+
+## UI / UX work
+
+User request (2026-12-01): any UI/UX change (Home/dashboard, admin assignment, review page, dialogs, editor chrome) loads the project skill **impeccable** first (`.claude/skills/impeccable`, run `/impeccable <command> <target>`; `critique` to review, `shape` to plan, `polish`/`clarify`/`layout` to refine). Surface mode is *Operate*: scanability and consistency over decoration. Visual source of truth: `docs/UI Style Guide – Annotation Tool (Light Mode).md`. Verify by looking at screenshots of the rendered page (isolated synthetic data only, never production `.env*`), not only by tests. Critique snapshots go to `.impeccable/critique/`.
 
 ## Cloudflare MCP
 

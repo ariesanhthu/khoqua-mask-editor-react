@@ -65,6 +65,9 @@ Các lệnh trên không thay thế kiểm thử tương tác, race condition tr
 20. *(Người dùng yêu cầu 2026-11-24)* **Admin giao việc ở mức từng ảnh**, bên cạnh phân công theo nhóm (yêu cầu 9 giữ nguyên). Thiết kế: dùng lại bảng `assignments` có sẵn (không đổi schema), quyền cộng thêm, mỗi ảnh một người phụ trách. Chi tiết: [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) §3.
 21. *(Người dùng yêu cầu 2026-11-24)* Trang duyệt có **nút lớp phủ tách nhanh 2 màu xanh – đỏ** (các mask cùng loại là sắc gần nhau), **chỉ cho u vấu `w*` và vết gợn `r*`**, và **một nút tách theo nóng – lạnh** (mỗi loại một nhóm nhiệt độ màu, từng label một màu khác). Chỉ đổi hiển thị. Giả định về loại nào màu nào ghi ở [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) §1, §5.
 22. *(Người dùng yêu cầu 2026-11-25)* **Tab Review trong editor** cho mọi tài khoản, đổi tại chỗ như một trạng thái trên canvas. Nút "‹ Quay lại" cạnh Hoàn tất & Tiếp theo thành nút **Review**. Hoàn tất & Tiếp theo giữ như cũ (→ Cần review). Người dùng chọn: đổi tab tại chỗ (không sang trang khác), **cho Đạt thẳng từ Bản nháp** (chỉ khi đang giữ khóa), **giữ cả** nút Duyệt ở Home và trang `/review`. Chi tiết: [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) §4b.
+23. *(Người dùng xác nhận 2026-11-28; **đã cài đặt 2026-12-01**, chưa commit/deploy)* Phân công **giữ quyền cộng dồn** (nhóm ∨ ảnh), chỉ sửa hiển thị: giao theo ảnh thì tên người làm hiện ở mức ảnh; bỏ giao nhóm thì thẻ nhóm không được trống khi còn ảnh giao riêng. Chi tiết: [PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md](PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md) D1, §4.1.
+24. *(Người dùng xác nhận 2026-11-28; **đã cài đặt 2026-12-01**, chưa commit/deploy)* **Nút Review trên từng thẻ ảnh** chỉ để xem/duyệt, không đổi trạng thái (Hoàn thành giữ Hoàn thành; Cần review duyệt xong bấm Đạt → Hoàn thành). **Tab lọc Cần review / Hoàn thành ở Home cho toàn dự án.** Chi tiết: kế hoạch trên, D2–D3, §4.2.
+25. *(Người dùng xác nhận 2026-11-28; **đã cài đặt 2026-11-30**, chưa commit/deploy)* **Paint (−)**: đường mở (bao nhiêu điểm cũng được, không có diện tích) = **cắt**; hình khép kín = **trừ**. Điểm đầu bắt buộc nằm trên biên mask (tự hít biên kể cả khi tắt nam châm); chỉ tách khi đường bám biên; hướng dẫn có màu nổi bật ở đầu sidebar phải. Mọi mảnh tách (cắt hoặc trừ làm vỡ mask): mảnh lớn nhất giữ id + label, mảnh khác nhận id mới + **label mới** cùng loại. Thay luật "đúng 2 điểm = đường cắt" và "mảnh tách cùng nhãn" của 2026-11-16. Chi tiết: kế hoạch trên, D4–D8, §4.3. *(Người dùng xác nhận 2026-12-01)* Đường cắt tách **mọi** mask không khóa mà nó nối được hai biên (có mask đang chọn thì chỉ các mask đang chọn); đường chờ được giữ và điểm đầu được nằm trên biên **hoặc trên đường chờ** để nối tiếp; guard 500 ms giữ nguyên.
 
 ## Stack và phạm vi
 
@@ -152,8 +155,9 @@ Timer heartbeat 30 giây và polling danh sách 8 giây chỉ giữ khóa/đọc
 | --- | --- |
 | `GET /api/projects` | ADMIN: mọi project; người khác: project có nhóm được giao |
 | `POST /api/projects` | ADMIN (vai trò từ DB). `source: 'upload'` cho phép tạo project không có nguồn manifest |
-| `GET /api/projects/:projectId/files` | File list phân trang, annotation state, lock owner, assignment, `group`. Người không phải ADMIN chỉ nhận ảnh thuộc nhóm được giao; `groupId` (hoặc `ungrouped`), `annotationState` nhận danh sách cách dấu phẩy |
-| `GET /api/projects/:projectId/groups` | Nhóm + tiến độ; ADMIN nhận thêm người được giao và số ảnh chưa phân nhóm |
+| `GET /api/projects/:projectId/files` | File list phân trang, annotation state, lock owner, assignment, `group`. Người không phải ADMIN chỉ nhận ảnh thuộc nhóm được giao; `groupId` (hoặc `ungrouped`), `annotationState` nhận danh sách cách dấu phẩy; `grouped=1` bỏ ảnh chưa phân nhóm (tab toàn dự án ở Home, 2026-12-01). Trường tùy chọn `labeledBy { userId, displayName }` = người lưu/nộp mask gần nhất (`annotations.last_edited_by`; không có khi chưa có annotation hoặc tài khoản không còn; duyệt không đổi), 2026-12-01 |
+| `GET /api/projects/:projectId/groups` | Nhóm + tiến độ; ADMIN nhận thêm người được giao, số ảnh chưa phân nhóm và `frameAssignees` (người được giao riêng ảnh trong nhóm + số ảnh, 2026-12-01; người khác không có trường này) |
+| `GET /api/projects/:projectId/progress` | Chỉ ADMIN (403 với vai trò khác). Tiến độ theo người: chỉ người đang được giao cả nhóm hoặc riêng ảnh trong dự án; phần việc = ảnh giao riêng + ảnh của nhóm được giao, trừ ảnh đã giao riêng cho người khác; kèm số ảnh theo trạng thái, `shared`, `labeled`, `lastSavedAt`, `locked` (2026-12-03, `progress-service.ts`) |
 | `PUT /api/projects/:projectId/groups/:groupId/assignees` | ADMIN thay danh sách người được giao (`{ userIds }`) |
 | `POST /api/projects/:projectId/groups/auto` | ADMIN xếp ảnh chưa phân nhóm theo tiền tố tên ảnh |
 | `POST /api/projects/:projectId/import` | ADMIN nhập một ảnh (multipart: `meta`, `image`, `prediction?`, `prelabel?`); nhập lại giữ annotation |
@@ -171,6 +175,7 @@ Timer heartbeat 30 giây và polling danh sách 8 giây chỉ giữ khóa/đọc
 | `GET /api/projects/:projectId/export/completed` | Gói ảnh gốc + COCO + polygon JSON, chỉ annotation hiện tại `DONE` và trong quyền nhóm; mọi vai trò đăng nhập; không ghi Drive |
 | `POST /api/projects/:projectId/sync-drive` | Nhập/cập nhật chỉ mục từ nguồn, khác với export annotation |
 | `GET /api/google/diagnostics` | Chẩn đoán quyền thư mục; hiện chọn project đầu tiên, chưa nhận project đang chọn |
+| `GET /api/agent` | Hướng dẫn cho agent dùng Mask Editor MCP (2026-12-17): JSON `{version, guide, workflow, tools, endpoints, mcp, account}`, `?format=markdown` trả văn bản. Chỉ đọc, cần đăng nhập, `no-store`; nội dung ở `lib/agent-guide.ts` ([MASK_EDITOR_MCP.md](MASK_EDITOR_MCP.md)) |
 
 Authentication dùng JWT/cookie httpOnly; header khóa là `X-Annotation-Lock-Token`. Không đưa OAuth credential hay refresh token vào client, log hoặc docs.
 

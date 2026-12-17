@@ -20,10 +20,13 @@ Tài liệu chuyên đề (snapshot theo ngày, đọc khi làm đúng vùng đ�
 | [IMAGE_VERSIONS.md](IMAGE_VERSIONS.md) | Version ảnh, xem/xóa/đặt làm bản chính (ADMIN) |
 | [GROUPS_AND_IMPORT.md](GROUPS_AND_IMPORT.md) | Nhóm ảnh, phân công theo nhóm, quyền xem, Home theo nhóm, nhập thư mục (mặc định / COCO 1.0) |
 | [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) | Duyệt theo ảnh (REVIEW → DONE/DRAFT), phân công theo từng ảnh, trang duyệt và lớp phủ Xanh – Đỏ / Nóng – Lạnh |
+| [PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md](PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md) | **Kế hoạch chưa cài đặt** (2026-11-28): hiển thị phân công nhóm/ảnh, nút Review từng thẻ, tab Cần review/Hoàn thành toàn dự án, Paint (−) cắt bằng đường mở / trừ bằng hình khép kín |
+| [PLAN_20261201_SINGLE_WORKER_REVIEW.md](PLAN_20261201_SINGLE_WORKER_REVIEW.md) | **Kế hoạch chờ duyệt** (2026-12-01): một Người làm cho mỗi ảnh (thay D1 cộng dồn), migration có dry run, giao hàng loạt/bảng ADMIN/dải khối lượng/Việc của tôi, ghi nhận duyệt (`review_events`, Bị trả về), Đạt Bản nháp từ `/review`; 15 câu hỏi mở |
 | [ZIP_PIXEL_AUDIT.md](ZIP_PIXEL_AUDIT.md) | Kiểm tra notebook 28 và sửa ZIP pixel-exact |
 | [GROUND_TRUTH_EXPORT.md](GROUND_TRUTH_EXPORT.md) | Xuất/kiểm ground truth, COCO RLE, audit độc lập |
 | [CLOUDFLARE_R2_STORAGE.md](CLOUDFLARE_R2_STORAGE.md) | Lưu file trên Cloudflare R2 thay Vercel Blob: backend, quy trình chuyển, hoàn nguyên, chưa kiểm chứng |
 | [CLOUDFLARE_DEPLOY.md](CLOUDFLARE_DEPLOY.md) | Chạy app trên Cloudflare Containers (chuẩn bị xong, chưa deploy): kiến trúc, secret, điều kiện, kiểm tra |
+| [MASK_EDITOR_MCP.md](MASK_EDITOR_MCP.md) | MCP cho agent (2026-12-17): xem mask, tìm polygon nghi lỗi, tạo/sửa/xóa polygon qua API của app; lập kế hoạch → áp dụng → hoàn tác; không chiếm khóa |
 
 Ngoài thư mục này (gốc repo `docs/`): `vercel-cicd.md` (deploy/CI), `prelabel-instance-labels.md` (nhãn `r*`/`w*`), `annotation-package-schema.md`, `bitter-melon-labeling-spec/` (đặc tả thiết kế), `UI Style Guide – Annotation Tool (Light Mode).md`.
 

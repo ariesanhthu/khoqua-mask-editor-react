@@ -21,6 +21,252 @@ Mẫu một mục:
 
 ---
 
+## 2026-12-17 — Hướng dẫn agent và `GET /api/agent`
+
+- **Thay đổi:** `lib/agent-guide.ts` (nguồn duy nhất: hướng dẫn markdown, quy trình, công cụ MCP, endpoint) và route
+  mới `GET /api/agent` (JSON, `?format=markdown` trả văn bản). Gói MCP: `AGENT_GUIDE.md` sinh bằng `npm run guide:sync`,
+  server instructions trỏ tới hướng dẫn. `.gitignore` gốc bỏ qua `.omc/`, `*.stackdump`, `*.pid`, `*.build.log`.
+- **Kiến trúc/ảnh hưởng:** route chỉ đọc, cần đăng nhập (proxy không đổi), không truy cập DB. Không đổi route/type/schema
+  cũ. Bảng API trong ARCHITECTURE và bản đồ ảnh hưởng AGENT_GUIDE §6 đã thêm dòng.
+- **Người dùng yêu cầu/xác nhận:** "tạo docs cho agent mcp, tạo thêm api page để agent get"; chọn dạng endpoint tài
+  liệu `GET /api/agent` cần đăng nhập.
+- **Đã kiểm chứng:** `npm run typecheck` sạch; `npm test` 481/481 (47 file, gồm 4 test mới `agent-guide.test.ts`: mọi
+  endpoint liệt kê có route thật và export đúng method, chỉ `mask_apply_plan` ghi, route trả JSON/markdown);
+  `npm run lint` sạch; `npm run build` ok (`/api/agent` động). Gói MCP 69/69 (thêm test khớp danh sách công cụ và bản
+  chép), typecheck sạch. End-to-end cô lập 17/17 (`--no-browser`), rồi gọi thật qua proxy: không cookie → 401, đăng
+  nhập → JSON đủ 10 công cụ/10 endpoint + tài khoản, markdown `text/markdown`, `no-store`.
+  Lần chạy gate đầu: typecheck lỗi do `.next/types` cũ trỏ tới `admin/progress` đã xóa (hết sau build) và test thời gian
+  `geometry-primitives.test.ts` (30.5 ms > 30 ms khi máy thiếu RAM; chạy lại pass) — không liên quan thay đổi này.
+- **Chưa kiểm chứng:** production.
+- **Tài liệu đã cập nhật:** MASK_EDITOR_MCP.md, ARCHITECTURE (bảng API), AGENT_GUIDE §6, `mcp/mask-editor/README.md`.
+
+## 2026-12-17 — Mask Editor MCP: agent xem mask, tìm lỗi, tạo/sửa/xóa polygon
+
+- **Thay đổi:** gói mới `mcp/mask-editor/` (MCP stdio, 10 công cụ `mask_*`), đăng ký `mask-editor` trong `.mcp.json`
+  (không chứa secret). Xem mask có lớp polygon, tìm polygon nghi lỗi, lập kế hoạch sửa (`create`, `replace`,
+  `add_region`, `subtract_region`, `merge`, `relabel`, `remove_hole`, `delete`), áp dụng, hoàn tác qua nhật ký ghi.
+- **Kiến trúc/ảnh hưởng:** không đổi code, route, schema, type, dependency hay cấu hình nào của `annotation-tool/`.
+  MCP là client HTTP đăng nhập như người dùng (cookie `auth-token`), đi qua khóa + `baseRevision` + version sẵn có.
+  Import chỉ đọc `geometry-primitives.ts`, `polygon-labels.ts`, `label-colors.ts`; ai sửa các file này nên chạy lại
+  `npm test` của gói MCP. Dependency riêng của gói: `@modelcontextprotocol/sdk`, `zod`, `sharp`. Không thuộc 4 cổng
+  và không vào bản build Vercel (ngoài Root Directory).
+- **Người dùng xác nhận:** chỉ xem + sửa, không có công cụ Đạt / Cần sửa; sửa ảnh REVIEW/DONE được phép, kế hoạch
+  cảnh báo `→ DRAFT` trước khi ghi.
+- **Agent quyết định:** không bao giờ chiếm khóa, kể cả khóa của cùng tài khoản ở phiên khác (`lockedBySelf`); ghi lên
+  URL không phải localhost cần `MASK_EDITOR_ALLOW_REMOTE_WRITES=1`; polygon sửa mang `meta.source = 'human'` như
+  editor; các lựa chọn khác ở [MASK_EDITOR_MCP.md](MASK_EDITOR_MCP.md) §3.
+- **Đã kiểm chứng:** `npm test` trong gói 67/67 pass, `npm run typecheck` sạch. End-to-end
+  `node mcp/mask-editor/e2e/run-e2e.mjs` trên bản sao cô lập (PGlite, `/api/health` không có DB/Blob/Drive) 18/18 pass:
+  áp dụng đúng trạng thái kế hoạch và giữ nguyên point u vấu, từ chối khi người khác / chính tài khoản đang giữ khóa
+  (không gửi yêu cầu khóa), kế hoạch cũ bị từ chối, hoàn tác khôi phục chính xác, REVIEW → DRAFT, chặn ghi từ xa,
+  không lộ mật khẩu/cookie/token. Ảnh chụp editor thật vẽ đúng polygon MCP đã ghi. Lần chạy đầu bị dev server hết bộ
+  nhớ khi máy thiếu RAM (không liên quan MCP); chạy lại pass. Đã chạy thử trên 11 prelabel thật `drive/prelabel-production`
+  (chỉ đọc, 1.242 polygon, 3.726 thao tác): không lỗi, kế hoạch ≤ 144 ms.
+- **Chưa kiểm chứng:** production (Neon, Vercel Blob, R2); nhả khóa sau khi `PATCH` thất bại trên app thật (chỉ kiểm
+  trên server giả); tình huống tranh chấp `takenOver`; Claude Code thật nạp `.mcp.json` (đã chạy đúng lệnh đó qua SDK).
+  Chưa có tài khoản `agent-mcp` trên production: tạo tài khoản là thao tác ghi production, cần người dùng làm hoặc duyệt.
+- **Tài liệu đã cập nhật:** [MASK_EDITOR_MCP.md](MASK_EDITOR_MCP.md) (mới), AGENT_GUIDE §7b, `docs/README.md`,
+  `CLAUDE.md` gốc, `mcp/mask-editor/README.md`, `mcp/mask-editor/e2e/README.md`.
+
+## 2026-12-03 — Tab Tiến độ cho ADMIN: theo người và theo nhóm
+
+- **Người dùng yêu cầu:** dashboard admin xem tiến độ theo người (chỉ người được giao, không hiện người không được giao) và theo nhóm (số ảnh mỗi nhóm đã hoàn thành).
+- **Đã làm:**
+  - API mới `GET /api/projects/:id/progress` (chỉ ADMIN), `progress-service.ts`, type `PersonProgress`/`ProjectPeopleProgress`, `getPeopleProgress` trong api-client.
+  - Component `progress-board.tsx`, tab "Tiến độ" trong `dashboard.tsx`, CSS cuối `globals.css`.
+  - Tiến độ theo nhóm dùng lại `GET /groups`, không đổi API cũ.
+- **Định nghĩa phần việc** (agent chọn, theo luật "Làm ảnh tiếp theo" hiện có): ảnh giao riêng + ảnh của nhóm được giao, trừ ảnh giao riêng cho người khác. Chi tiết ở `REVIEW_AND_ASSIGNMENT.md` §3.5.
+- **Chưa được người dùng xác nhận:** thang chung cho thanh theo người; ảnh của nhóm giao nhiều người được tính cho mỗi người.
+- **Đã kiểm chứng:** `progress-service.test.ts`, `progress-display.test.ts`; ảnh chụp 1440×900 và 390×844 trên bản sao cô lập dữ liệu giả; 4 cổng (xem kết quả cuối phiên).
+- **Chưa kiểm chứng:** dữ liệu thật/production, Safari/Firefox.
+
+## 2026-12-02 — Chốt câu hỏi mở của kế hoạch một Người làm / ghi nhận duyệt (chưa cài đặt)
+
+- **Người dùng xác nhận:**
+  - Q1 (a): REVIEWER thấy mọi ảnh thuộc nhóm.
+  - Q2 (a) và Q3 (a): migration giữ người làm thật, phần còn lại chia khối liền nhau.
+  - Q4 (a): `group_assignments` giữ và đóng băng.
+  - Q8 (c): không lưu lý do "Cần sửa".
+  - Q10 (a): Đạt Bản nháp từ `/review` theo C2.
+  - Q13 (a): REVIEWER chọn được làm Người làm, nằm ở nhóm riêng trong danh sách chọn.
+  - Q5–Q7, Q9, Q11, Q12, Q14, Q15 theo khuyến nghị.
+  - Ảnh có người sửa cuối là ADMIN hiện đúng "Người làm · Admin".
+  - Chi tiết: `PLAN_20261201_SINGLE_WORKER_REVIEW.md` §10.
+- **Đã kiểm chứng:** working tree sau Agent H + R: typecheck sạch, lint sạch, 464/464 test (44 file), build thành công.
+- **Chưa kiểm chứng:** chưa cài đặt phase nào của kế hoạch; chưa chạy dry run trên production (cần người dùng cho phép riêng).
+
+## 2026-12-01 — Home: người label trên thẻ ảnh, từ ngữ Hoàn thành, tiến độ hai đoạn, sửa bố cục (Agent H)
+
+- **Thay đổi:**
+  - Thẻ ảnh đã làm (Bản nháp/Cần review/Hoàn thành) hiện **Người làm** = người lưu hoặc nộp mask gần nhất; ảnh Chưa làm hiện người được giao. "Chưa có người làm" chỉ khi ảnh Chưa làm và không ai được giao (trước đây hiện cả trên ảnh DONE).
+  - "Hoàn thành" chỉ cho `DONE`: "2/23 ảnh hoàn tất" → "2/23 ảnh hoàn thành", dòng đầu trang nhóm, "Nhóm đã hoàn thành". Thẻ ảnh REVIEW: "Đã hoàn tất gán nhãn, chờ duyệt" → "Đã nộp, chờ duyệt". Nút "Tải ảnh hoàn tất" và API giữ tên.
+  - Tiến độ dự án/nhóm hai đoạn (Hoàn thành xanh lá + Cần review tím) có chú thích.
+  - Thẻ ảnh: hàng hai nút Review + thao tác chính; "Chỉnh sửa lại" ở ảnh Cần review/Hoàn thành không còn là nút tô và có câu cảnh báo hiện sẵn; "Xem / xóa version" và "Bỏ giao riêng" (ADMIN) gom vào hàng phụ.
+  - Thanh Giao riêng ảnh chỉ hiện khi đã chọn ảnh, dính đáy màn hình; trước đó có dòng gợi ý + Chọn cả trang.
+  - Sửa: hộp thoại phân công/version bị ghim góc trên trái (preflight xóa `margin:auto`); tên nhóm bị cắt; nút "Phân công nhóm" gãy 3 dòng; ô số liệu thứ 4 lẻ hàng; bỏ chữ nhỏ lặp tiêu đề (giữ tên thương hiệu); nhãn trạng thái 9 → 11 px (chỉ Home); nút chính ở Home dùng `Primary / 600` (5,2:1) thay `Primary / 500` (4,4:1); gợi ý ô tìm `Gray / 500`; chữ phụ panel dữ liệu 11 → 12 px.
+  - 390 px: tab tổng quan không bị cắt, tab lọc trong nhóm xuống dòng, trang hết tràn ngang (scrollWidth 453 → 390).
+  - Nhỏ: gợi ý ô tìm theo tab, tab "Theo nhóm" có số nhóm, câu trống cho người chưa được giao gì nói cả "nhóm ảnh hoặc từng ảnh", tiêu đề người không phải ADMIN là "Việc của tôi".
+- **Kiến trúc/ảnh hưởng:** `GET /api/projects/:id/files` thêm `LEFT JOIN annotations` + `users` và trường tùy chọn `FileListItem.labeledBy` (tương thích ngược; editor sidebar dùng cùng API, bỏ qua trường). `assignment-display.describeFileWorkers` nhận thêm `state`, `labeledBy`. `home-filters.ts` thêm `searchPlaceholder`, `progressSegments`. CSS Home mới nằm trong một khối riêng sau `.assign-dialog`, phần lớn giới hạn trong `.dashboard-shell`; `.progress-track` thêm `display:flex` (thanh của dataset-import vẫn một đoạn). Không đổi quyền/SQL phân quyền, schema, mô hình phân công, save, khóa, export, Drive; không đụng editor-canvas/editor-workspace/review-workspace.
+- **Người dùng xác nhận (2026-12-01):** (a) người label trên thẻ: ảnh đã làm hiện người lưu/nộp mask gần nhất, ảnh Chưa làm hiện người được giao, "Chưa có người làm" chỉ khi Chưa làm và không ai được giao. Quyền review **giữ quyền như hiện tại**. Mô hình phân công giữ nguyên (sẽ có kế hoạch riêng "một Người làm mỗi ảnh").
+- **Chưa quyết (đã báo):** import và "đặt làm bản chính" ghi `last_edited_by` = ADMIN nên ảnh prelabel/kích hoạt version sẽ hiện ADMIN là Người làm. Dữ liệu tổng hợp không có trường hợp này (6/6 ảnh đã làm hiện đúng người gán nhãn, 0 ảnh hiện ADMIN).
+- **Test mới:** `file-list-labeled-by.test.ts` (4, route thật trên PGlite: có/không annotation, Đạt và Cần sửa giữ người label, tài khoản đã xóa bỏ trường, người không phải ADMIN cũng nhận); `assignment-display.test.ts` +8 (ảnh đã làm; test cũ thêm `state: 'UNSTARTED'`, kỳ vọng không đổi); `home-filters.test.ts` +4.
+- **Đã kiểm chứng:** `npm run typecheck` sạch, `npm test` **464 test / 44 file** qua (gồm test của Agent R làm song song), `npm run lint` sạch, `npm run build` qua. Chrome headless trên bản copy cô lập (PGlite + filesystem tổng hợp, `/api/health` database/blob = false), 1440×900 và 390×844: hộp thoại ở giữa, 0 tên nhóm bị cắt, nút nhóm cao 94 → 46 px, nhãn 11 px, không tràn ngang. `impeccable detect --cdp` (Home tổng quan, tab Cần review, trong nhóm): 1440 px 10/13/16 → 4/4/4, 390 px 9/11/15 → 3/3/3; còn lại: chữ thương hiệu trên h1 (giữ có chủ đích), logo/avatar gradient 4,0:1, tab đang chọn 4,4:1.
+- **Chưa kiểm chứng:** tài khoản ANNOTATOR/REVIEWER trong trình duyệt (chỉ chụp bằng ADMIN; vai trò khác có test route); dữ liệu/production thật; Safari/Firefox; thao tác giao riêng thật trong trình duyệt sau khi đổi thanh (chỉ chọn ảnh, không bấm Giao). `canvas-browser-check` không chạy vì không đổi canvas.
+- **Tài liệu đã cập nhật:** `REVIEW_AND_ASSIGNMENT.md` §3.4, `GROUPS_AND_IMPORT.md` §4, `ARCHITECTURE.md` (bảng API), `AGENT_GUIDE.md` (bản đồ ảnh hưởng), `CHANGELOG.md`.
+
+---
+
+## 2026-12-01 — `/review` là chỗ duyệt chính: Đạt & Tiếp theo, phím tắt, panel trên điện thoại
+
+- **Người dùng xác nhận (2026-12-01):** "/review là chỗ duyệt chính"; tab Review của editor theo cùng luật. Quyền duyệt giữ nguyên (ai xem được ảnh thì duyệt được). Đạt Bản nháp từ `/review`, ghi người duyệt/thời điểm/lý do, nhãn "Bị trả về", một Người làm mỗi ảnh để cho kế hoạch riêng: **không làm ở đây**.
+- **Thay đổi (`/review`):**
+  - Nút chính **Đạt & Tiếp theo →** (cùng API Đạt, rồi sang ảnh `REVIEW` kế tiếp); **Đạt** thành nút phụ cạnh **Cần sửa · trả về Bản nháp** (cùng nhãn với tab Review của editor).
+  - Ảnh kế tiếp dùng cùng phạm vi với tab Cần review ở Home (`grouped=1`): trước đây ADMIN bị đưa sang ảnh chưa phân nhóm không có trên Home (tái hiện trên bản copy trước khi sửa).
+  - Phím tắt A (Đạt & Tiếp theo), R (Cần sửa, không hộp xác nhận, như nút cũ), N (ảnh kế tiếp), O (bật/tắt lớp phủ), hiện trên nút; bỏ qua khi đang gõ trong ô nhập/thanh trượt, khi kèm Ctrl/Cmd/Alt hoặc phím lặp.
+  - Khối Kết luận lên đầu panel (thấy ngay ở 1440×900). Sau khi kết luận hoặc với ảnh Hoàn thành/chưa gửi duyệt, chỉ còn **Ảnh cần duyệt tiếp theo →** làm nút chính; câu chỉ xem cũ giữ nguyên.
+  - **Mở trong editor** lên thanh trạng thái và mở `/editor/:id?tab=review`.
+  - ≤ 760 px: panel duyệt không còn bị ẩn (trước đây không duyệt được trên điện thoại); xếp dưới canvas, nút 44 px. Chỉ `.review-shell`; editor trên màn hẹp không đổi.
+- **Thay đổi (editor, tối thiểu):** `findNextReviewFile` của tab Review dùng chung hàm với `/review` nên cũng có `grouped=1`. Luật Đạt của editor không đổi.
+- **Kiến trúc/ảnh hưởng:** mới `src/lib/review-flow.ts` (hàm thuần: `nextReviewQuery`, `pickNextReviewFile`, `reviewShortcutAction`, `isTypingTarget`, bảng `REVIEW_SHORTCUTS`). Sửa `review-workspace.tsx`, 2 chỗ trong `editor-workspace.tsx` (import + `findNextReviewFile`), khối review của `globals.css`. Không đổi schema, API, khóa, lưu, export, dữ liệu.
+- **Đã kiểm chứng:**
+  - `review-flow.test.ts` 10 test mới.
+  - `npm run typecheck` sạch, `npm test` **464 test / 44 file** qua (gồm test của Agent H làm song song), `npm run lint` sạch, `npm run build` qua.
+  - E2E Chrome headless trên bản copy cô lập ngoài repo (PGlite + filesystem, `/api/health` `database:false`, `blob:false`, dữ liệu tổng hợp có 1 ảnh `REVIEW` chưa phân nhóm): **25/25**. Một kiểm (toast của editor tự ẩn) chạy lại riêng có polling mới qua. Lần chạy đầu đỏ vì dev server biên dịch lạnh làm HMR tải lại route hiện tại, nuốt `router.push`; thêm bước làm nóng thì qua; production không có HMR.
+  - Ảnh chụp trước/sau 1440×900 và 390×844.
+  - `impeccable detect --cdp` trên `/review`: từ 5 xuống 2 phát hiện mỗi trang. Còn lại là màu `--editor-primary` 4.4:1 (advisory, token dùng chung với editor) và quy tắc `.queue-dot` gốc có glow (đã bị `.editor-shell .queue-dot` tắt khi hiển thị); cả hai có từ trước.
+- **Chưa kiểm chứng:** thiết bị thật, Safari/Firefox; dữ liệu/production thật; tài khoản ANNOTATOR/REVIEWER trong trình duyệt (E2E dùng ADMIN).
+- **Tài liệu đã cập nhật:** `REVIEW_AND_ASSIGNMENT.md` (R6, §4, §4b), `EDITOR_PIPELINE.md` (tab Review), `AGENT_GUIDE.md` (bản đồ ảnh hưởng), `CHANGELOG.md`.
+
+---
+
+## 2026-12-01 — Paint (−): một đường tách mọi mask nó đi xuyên; nối tiếp từ đường chờ
+
+- **Thay đổi:**
+  - Đường cắt mở tách **mọi** mask không khóa mà nó nối được hai biên, không chỉ một mask đích. Có mask đang chọn thì chỉ xét các mask đang chọn. Mỗi mask đánh giá độc lập cùng đường chờ của nó; label mới không trùng giữa các mask (một bộ cấp label cho cả thao tác). Bỏ ưu tiên `startPolygonId` (Agent B, 2026-11-30).
+  - Điểm đầu Paint (−) được nằm trên biên mask **hoặc trên một đường chờ** (đầu mút/thân, tầm hít 14 px, kể cả khi tắt nam châm). Vòng chỉ báo xanh hiện cả khi trỏ sát đường chờ (không kèm nhãn "Tạo anchor"). Câu hướng dẫn ở sidebar đổi theo.
+  - Guard 500 ms giữ nguyên.
+- **Kiến trúc/ảnh hưởng:** `mask-cut.ts` tách lõi một mask thành `cutOneMask`, `applyPolylineCut` lặp qua các mask; bỏ `LineCutOptions.startPolygonId`, `PaintOptions.startPolygonId`. `paint-subtract.ts` thêm `subtractStartPoint`. `editor-canvas.tsx` (nhấp điểm đầu + vòng chỉ báo khi rê), `paint-subtract-hint.tsx`, câu gợi ý trong `editor-workspace.tsx`. Không đổi save, khóa, export, dữ liệu lưu.
+- **Người dùng xác nhận (2026-12-01):** AD4 = có; giữ đường chờ và cho nối tiếp (chỉ điểm đầu cần trên biên, nay thêm "hoặc trên đường chờ"); giữ guard 500 ms.
+- **Test đổi kỳ vọng (theo xác nhận trên):** `mask-cut.test.ts` và `polygon-paint.test.ts` "đường qua nhiều mask" nay kỳ vọng tách cả hai mask khi không chọn mask (trước: chỉ mask có phần đường dài nhất). Bỏ test `startPolygonId`.
+- **Test mới:** `mask-cut.test.ts` +3 (hai mask r* chạm nhau tách cả hai với label không trùng; mask chỉ bị đi vào thành đường chờ riêng còn mask khác vẫn tách; nối tiếp từ thân đường chờ); `paint-subtract.test.ts` +4 (`subtractStartPoint`). `canvas-browser-check` +3: bắt đầu trên thân đường chờ rồi tách; một đường qua r1 và r2 tách cả hai, label không trùng; một lần hoàn tác khôi phục cả hai.
+- **Đã kiểm chứng (trong repo):** `npm run typecheck` sạch, `npm run lint` sạch, `npx vitest run` **438 test / 42 file** qua (gồm test của Agent D đang làm song song), `npm run build` (mặc định) qua. `canvas-browser-check` **93/93** (`SKIP_PERF=1`, dev server webpack cô lập trên bản copy ngoài repo, biến DB/Blob giả, đã dừng server). Dữ liệu thật chỉ đọc (11 prelabel, 440 đường): 184/194 đường đi xuyên ≥ 2 mask tách đủ (trước 33/194), 916/929 mask bị đi xuyên được tách, chậm nhất 7,2 ms một đường.
+- **Chưa kiểm chứng:** thao tác tay trong editor thật trên dữ liệu thật (mảnh nhỏ ở vùng chồng mép giữa các mask có thể cũng bị tách khi đường nối được hai biên của nó); số đo hiệu năng trình duyệt; mobile, Safari/Firefox.
+- **Tài liệu đã cập nhật:** `EDITOR_PIPELINE.md` (Hợp đồng Paint (−)), `ARCHITECTURE.md` (yêu cầu 25), `PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md` (AD4, số liệu), `CHANGELOG.md`, `CLAUDE.md` gốc (baseline).
+
+---
+
+## 2026-12-01 — Ảnh Cần review không vào ZIP đầy đủ và không lên Drive
+
+- **Thay đổi:** `export-service.ts` bỏ ảnh `REVIEW` khỏi "Tải ZIP về máy" và "Cập nhật Drive" (`isUnderReview`).
+  - Drive chỉ còn `DRAFT` + `DONE`.
+  - ZIP đầy đủ vẫn có `UNSTARTED` kèm prelabel như trước.
+  - "Tải ảnh hoàn tất" không đổi (chỉ `DONE`).
+- **Kiến trúc/ảnh hưởng:**
+  - Chỉ đổi bộ lọc dòng; byte ảnh/mask/JSON của ảnh còn được xuất không đổi.
+  - `manifest.jsonl`, `breakpoints.jsonl`, `wart-points.jsonl`, `coco.json` bỏ dòng của ảnh `REVIEW`.
+  - Không đổi schema, API, `versions/` của ADMIN hay `/versions/:id/export`.
+- **Người dùng xác nhận (2026-12-01):** "không, ảnh cần review nằm trong database". Đây là câu trả lời cho câu hỏi mở ở REVIEW_AND_ASSIGNMENT §8 (2026-11-25).
+- **Đã kiểm chứng:** 2 test mới trong `export-service.test.ts` (ZIP và Drive, mỗi test 4 trạng thái) đỏ trước khi sửa, xanh sau khi sửa. `npm run typecheck` sạch, `npm run lint` sạch, `npm test` 438 test / 42 file qua (gồm test đang làm của phần Paint), `npm run build` qua.
+- **Chưa kiểm chứng:** Drive thật và production (không gọi export thật). Ảnh đã lên Drive rồi mới chuyển sang `REVIEW` vẫn còn file mask cũ trên Drive (không tự xóa, hạn chế đã ghi).
+- **Tài liệu đã cập nhật:** `GROUND_TRUTH_EXPORT.md`, `REVIEW_AND_ASSIGNMENT.md` §2 + §8, `AGENT_GUIDE.md` §8, `CHANGELOG.md`.
+
+---
+
+## 2026-11-30 — Paint (−): đường mở = cắt, khép kín = trừ; điểm đầu trên biên; mảnh tách nhận label mới (Agent B, Phase 0 + 3 của PLAN_20261128)
+
+- **Thay đổi:**
+  - Paint (−) phân loại theo hình dạng, không theo số điểm nữa: đường mở (≥ 2 điểm) = **cắt**, khép về điểm đầu (≥ 3 điểm) = **trừ**.
+    - Kết thúc đường mở: nhấp đúp ở điểm cuối (kể cả chỗ mới), Enter, hoặc nút **Cắt theo đường**.
+    - Khép: nhấp đúp lên điểm đầu, hoặc nút **Khép kín & trừ**.
+  - Điểm đầu bắt buộc trên biên mask không khóa và tự hít kể cả khi tắt nam châm; nhấp xa biên bị từ chối.
+  - Mảnh tách (cắt hoặc trừ làm vỡ mask) nhận id mới + label mới cùng loại.
+  - Bản nháp đường mở vẽ nét đứt, không tô.
+  - Ô hướng dẫn nổi bật ở đầu sidebar phải.
+- **Kiến trúc/ảnh hưởng:**
+  - Mới: `src/lib/paint-subtract.ts` (+ test), `src/components/paint-subtract-hint.tsx`.
+  - `mask-cut.ts`: thêm `applyPolylineCut`; `applyLineCut` thành wrapper, giữ chữ ký; thêm tùy chọn `startPolygonId`; mảnh tách được gán lại label.
+  - `polygon-paint.ts`: thêm tùy chọn `closed`/`startPolygonId`; không truyền `closed` thì giữ luật cũ cho chỗ gọi cũ. Trong `subtract()`, mảnh vỡ nhận label mới.
+  - `polygon-labels.ts`: thêm `createSplitLabelAllocator`, `splitPieceMeta`.
+  - `editor-canvas.tsx`: sửa bằng chuỗi khớp chính xác, +120/−22 dòng.
+    - Prop tùy chọn `onPaintDraftChange`, type `PaintDraftInfo`.
+    - `completePolygon(options?)`; nhấp đúp điểm đầu/điểm cuối; điểm đầu hít biên bắt buộc; Enter = đường mở; vẽ đường mở.
+  - `editor-workspace.tsx`: ô hướng dẫn, hai nút thay nút "Áp dụng: trừ khỏi mask", câu gợi ý, phím tắt.
+  - `globals.css`: thêm khối `.paint-subtract-hint` ở cuối.
+  - Trang kiểm `/canvas-browser-check`: thuộc tính ẩn `data-paint-draft`.
+  - Không đổi: định dạng lưu/export/ZIP/Drive, save policy, khóa, P và Paint (+), guard 500 ms.
+- **Người dùng xác nhận (2026-11-28):** D4–D8 trong PLAN_20261128 (mở = cắt bất kể số điểm, khép = trừ; điểm đầu bắt buộc trên biên; chỉ tách khi bám biên; hướng dẫn nổi bật đầu sidebar phải; mảnh tách label mới cho cả cắt và trừ).
+- **Quyết định của agent, chưa xác nhận:**
+  - AD1–AD3, AD5, AD6.
+  - AD9: tint + viền 1 px đủ 4 cạnh, chỉnh theo coordinator 2026-11-30; chữ hổ phách đậm vì sidebar editor nền sáng.
+  - Mask đích ưu tiên mask chứa điểm đầu, theo số liệu Phase 0.
+  - AD4 (tách nhiều mask một lần) **không cài**, chờ người dùng duyệt.
+- **Kiểm `canvas-browser-check` đổi kỳ vọng** (người dùng xác nhận 2026-11-28):
+  - "Paint (−) inside a mask cuts a hole and keeps its id" → thay bằng "first click away from a boundary is rejected" (D5) và "closed on its FIRST point subtracts the enclosed area".
+  - "Paint (−) across a mask splits it into two masks with the same label" → đường mở + Enter cắt r2 thành 3 mảnh có label mới; bản khép về điểm đầu trừ dải, 2 mảnh, label mới.
+  - "double-click on a NEW spot only places the point" → ở Paint (−) nay cắt ngay (AD2). Kiểm cũ chuyển sang công cụ P.
+  - "Paint (−) with a 2-point line splits the mask at the cut": mảnh tách nay có label mới.
+  - "a second cut joining the pending one…": đường thứ hai nay bắt đầu trên biên (D5), có kỳ vọng label mới. Guard 500 ms không đổi; ô này xanh lại vì không còn nhấp lại đúng điểm vừa hoàn tất.
+  - Thêm: nam châm tắt vẫn hít điểm đầu; đường mở không tô tam giác.
+- **Đã kiểm chứng:**
+  - `npm run typecheck` sạch; `npm run lint` sạch; `npx vitest run` **430 test / 42 file** qua (gồm test của Agent A).
+  - `next build --webpack` qua, chạy trên bản copy ngoài repo để không đụng `.next` của Agent A.
+  - `canvas-browser-check` **90/90** (baseline 83/84) trên dev server webpack cô lập: bản copy ngoài repo, biến DB/Blob giả, `SKIP_PERF=1`.
+  - Harness dữ liệu thật (chỉ đọc): xem "Kết quả Phase 0" trong PLAN_20261128.
+- **Chưa kiểm chứng:**
+  - Thao tác tay trên thiết bị thật, dữ liệu thật trong trình duyệt, editor thật (lưu/khóa) với ô hướng dẫn.
+  - `npm run build` mặc định (Turbopack) trong repo.
+  - Số đo hiệu năng của `canvas-browser-check` (đã chạy với `SKIP_PERF=1`).
+  - Mobile; Safari/Firefox.
+- **Tài liệu đã cập nhật:** EDITOR_PIPELINE (Hợp đồng Paint (−), ngoại lệ Magnet), ARCHITECTURE (yêu cầu 25 → đã cài đặt), AGENT_GUIDE §6, PLAN_20261128 (Kết quả Phase 0, AD9), CHANGELOG, baseline trong CLAUDE.md gốc và ENGINEERING_POLICY.
+
+---
+
+## 2026-12-01 — Hiển thị phân công nhóm/ảnh, nút Review từng thẻ, tab Cần review / Hoàn thành toàn dự án (Agent A, Phase 1–2 của PLAN_20261128)
+
+- **Thay đổi:**
+  - Thẻ ảnh hiện người làm theo hai nguồn: chip Giao riêng / Cả nhóm / Chưa có người làm. Thẻ nhóm hiện "Cả nhóm" + "Giao riêng: tên · N ảnh", không còn "Chưa giao cho ai" khi còn ảnh giao riêng. Từ ngữ thống nhất (Phân công nhóm, Giao riêng, Bỏ giao riêng) và câu giải thích quyền cộng dồn ở thanh giao riêng/hộp thoại nhóm.
+  - Nút **Review** trên mọi thẻ ảnh → `/review/:id` (chỉ xem, không đổi trạng thái). Trang `/review` ghi rõ theo trạng thái; chỉ ảnh Cần review có Đạt / Cần sửa.
+  - Trang tổng quan Home có tab **Theo nhóm · Cần review (n) · Hoàn thành (n)** xuyên mọi nhóm có quyền xem; nhớ tab theo dự án.
+- **Kiến trúc/ảnh hưởng:**
+  - Mới: `src/lib/assignment-display.ts`, `src/lib/home-filters.ts` (hàm thuần).
+  - `FileGroupSummary.frameAssignees?` (tùy chọn, chỉ ADMIN); `group-service.listGroups` thêm một truy vấn và `isAdminAccount` chạy song song trong `Promise.all` (không thêm vòng tuần tự).
+  - `GET /files` thêm `grouped=1`.
+  - Sửa `dashboard.tsx`, `file-assign-bar.tsx`, `group-assign-dialog.tsx`, `review-workspace.tsx`, `globals.css` (một khối CSS mới).
+  - **Không đổi** `access-service.ts`, quyền, schema, lock, save, export.
+- **Người dùng xác nhận (2026-11-28):** D1 (giữ quyền cộng dồn, sửa hiển thị), D2 (Review không đổi trạng thái), D3 (tab toàn dự án ở Home).
+- **Quyết định của agent, chưa xác nhận:**
+  - AD7: Review trên mọi thẻ, gộp nút Duyệt cũ.
+  - AD8: `grouped=1`.
+  - Lệch plan: người không phải ADMIN **không có** trường `frameAssignees` (plan ghi `[]`), để kỳ vọng `toEqual` của test cũ `file-assignment-service.test.ts` giữ nguyên.
+- **Đã kiểm chứng:**
+  - Test mới: `assignment-display.test.ts` (11), `home-filters.test.ts` (5), 3 test trong `file-assignment-service.test.ts` (`frameAssignees` cho ADMIN/không có cho người khác, bỏ giao nhóm vẫn còn người giao riêng, `grouped=1` + quyền). Test cũ giữ nguyên kỳ vọng.
+  - 4 cổng trên working tree 2026-12-01 (gồm phần đang làm của Agent B): `npm run typecheck` sạch, `npm run lint` sạch, `npm test` **430 test / 42 file** qua, `npm run build` qua.
+  - E2E Chrome headless cô lập (PGlite + filesystem tạm ngoài repo, `/api/health` `database:false`, `blob:false`): **28/28** qua.
+    - S1–S3 của plan.
+    - Review ảnh Hoàn thành: 0 request khóa/lưu/duyệt, vẫn DONE, quay về đúng tab.
+    - Đạt trên ảnh Cần review: đúng 1 request, DONE.
+    - Tab toàn dự án đúng cho ADMIN và chỉ ảnh có quyền cho người gán nhãn.
+    - Không lỗi console.
+- **Chưa kiểm chứng:** Postgres/Neon thật (truy vấn `frameAssignees` trên bảng lớn), dữ liệu production, màn hẹp/mobile, Safari/Firefox; chưa xem ảnh chụp giao diện bằng mắt ngoài 1 ảnh chụp tab Hoàn thành.
+- **Tài liệu đã cập nhật:** ARCHITECTURE (yêu cầu 23–24, bảng API), REVIEW_AND_ASSIGNMENT §1, §3.4, §4, GROUPS_AND_IMPORT §4, AGENT_GUIDE §6.
+
+---
+
+## 2026-11-28 — Rà soát phân công/Review/Paint (−) và kế hoạch thực thi (chưa đổi code)
+
+- **Thay đổi:** chỉ tài liệu. Thêm [PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md](PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md) (rà soát + kiến trúc + các pha cho agent thực thi), yêu cầu 23–25 trong ARCHITECTURE (ghi là kế hoạch), một dòng mục lục.
+- **Rà soát, phát hiện chính:**
+  - Phân công: backend đúng thiết kế cộng dồn. Thẻ nhóm chỉ đọc phân công nhóm, thẻ ảnh chỉ đọc phân công riêng, nên bỏ giao nhóm thì thẻ nhóm ghi "Chưa giao cho ai" dù còn ảnh giao riêng, và ảnh giao qua nhóm ghi "Chưa giao riêng".
+  - Trạng thái: `saveDraft` luôn đặt `DRAFT`. Mở ảnh Hoàn thành trong editor rồi có lần lưu (kể cả lưu ngầm sau khi vector hóa mask raster) sẽ hạ về Bản nháp. Trang `/review` không khóa và không lưu, nên dùng làm đích cho nút Review.
+  - Paint (−): bản nháp 2 điểm + con trỏ được vẽ thành tam giác đỏ tô kín; "nhấp điểm đầu, nhấp đúp điểm cuối" không cắt; phân loại theo số điểm. Giả thuyết trên dữ liệu thật (một mask đích, mask tự chạm) cần đo ở Phase 0.
+- **Người dùng xác nhận (2026-11-28):** giữ quyền cộng dồn, sửa hiển thị; nút Review từng thẻ không đổi trạng thái; tab Cần review/Hoàn thành toàn dự án; Paint (−) đường mở = cắt (mọi số điểm), khép kín = trừ; điểm đầu bắt buộc trên biên (tự hít kể cả khi tắt nam châm); chỉ tách khi bám biên; hướng dẫn nổi bật đầu sidebar phải; mảnh tách (cắt và trừ) nhận id mới + label mới.
+- **Quyết định của agent, chưa xác nhận:** AD1–AD9 trong kế hoạch (nổi bật: nhấp đúp điểm đầu = khép kín; tham số `grouped=1`; tách nhiều mask một lần chỉ làm sau khi người dùng duyệt số liệu Phase 0).
+- **Đã kiểm chứng:** không chạy lệnh nào (không đổi code). Phát hiện dựa trên đọc code tại `927ee87`.
+- **Chưa kiểm chứng:** mọi giả thuyết đánh dấu "giả thuyết" trong kế hoạch, đặc biệt lưu ngầm khi mở editor và lỗi đường cắt trên dữ liệu thật.
+- **Tài liệu đã cập nhật:** `PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md` (mới), `ARCHITECTURE.md` (yêu cầu 23–25), `README.md`, `CHANGELOG.md`.
+
+---
+
 ## 2026-11-25 — Tab Review trong editor; rà soát luồng duyệt
 
 - **Thay đổi:**

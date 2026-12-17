@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "cloudflare-api": {
+      "type": "http",
+      "url": "https://mcp.cloudflare.com/mcp"
+    },
+    "cloudflare-docs": {
+      "type": "http",
+      "url": "https://docs.mcp.cloudflare.com/mcp"
+    },
+    "mask-editor": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["--experimental-strip-types", "--no-warnings", "--loader", "./annotation-tool/scripts/resolve-typescript.mjs", "./mcp/mask-editor/src/server.ts"],
+      "env": { "MASK_EDITOR_URL": "${MASK_EDITOR_URL:-http://localhost:3000}" }
+    }
+  }
+}
