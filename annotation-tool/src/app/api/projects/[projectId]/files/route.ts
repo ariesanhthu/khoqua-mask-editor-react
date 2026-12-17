@@ -8,7 +8,7 @@ import { UNGROUPED_GROUP_ID } from '@/lib/file-groups';
  * GET /api/projects/[projectId]/files
  * File list with filters per spec 03 §2. Người không phải ADMIN chỉ nhận ảnh thuộc nhóm được giao
  * (áp cho cả Home lẫn sidebar/Done & Next của editor). `groupId=ungrouped` = ảnh chưa phân nhóm;
- * `annotationState` nhận một hoặc nhiều giá trị cách nhau bằng dấu phẩy.
+ * `annotationState` nhận một hoặc nhiều giá trị cách nhau bằng dấu phẩy; `grouped=1` bỏ ảnh chưa phân nhóm.
  */
 export async function GET(
   request: Request,
@@ -50,6 +50,11 @@ export async function GET(
   } else if (groupId) {
     where += ' AND df.group_id = ?';
     queryParams.push(groupId);
+  }
+
+  // Tab toàn dự án Cần review / Hoàn thành ở Home (2026-11-28): chỉ ảnh đã thuộc nhóm, để khớp số đếm cộng từ các nhóm.
+  if (url.searchParams.get('grouped') === '1') {
+    where += ' AND df.group_id IS NOT NULL';
   }
 
   if (search) {
@@ -95,12 +100,15 @@ export async function GET(
       (SELECT assigned_user.display_name FROM assignments a
         JOIN users assigned_user ON assigned_user.id = a.user_id
         WHERE a.dataset_file_id = df.id ORDER BY a.created_at LIMIT 1) AS assignment_display_name,
-      file_group.name AS group_name
+      file_group.name AS group_name,
+      annotation.last_edited_by AS labeled_by_user_id, labeled_user.display_name AS labeled_by_display_name
     FROM dataset_files df
     JOIN datasets d ON df.dataset_id = d.id
     LEFT JOIN file_locks fl ON fl.dataset_file_id = df.id
     LEFT JOIN users lock_user ON lock_user.id = fl.user_id
     LEFT JOIN file_groups file_group ON file_group.id = df.group_id
+    LEFT JOIN annotations annotation ON annotation.dataset_file_id = df.id
+    LEFT JOIN users labeled_user ON labeled_user.id = annotation.last_edited_by
     ${where}
     ORDER BY ${assignedTo === 'next' ? 'assignment_user_id ASC NULLS LAST,' : ''} df.external_key ASC, df.id ASC
     LIMIT ? OFFSET ?
@@ -123,6 +131,10 @@ export async function GET(
         ? { userId: f.assignment_user_id as string, displayName: f.assignment_display_name as string }
         : undefined,
       group: f.group_id ? { id: f.group_id as string, name: f.group_name as string } : undefined,
+      // Người lưu/nộp mask gần nhất (người dùng xác nhận 2026-12-01). Duyệt Đạt/Cần sửa không đổi trường này.
+      labeledBy: f.labeled_by_user_id && f.labeled_by_display_name
+        ? { userId: f.labeled_by_user_id as string, displayName: f.labeled_by_display_name as string }
+        : undefined,
       latestRevision: f.latest_revision,
       latestVersionNumber: f.latest_version_number,
     };

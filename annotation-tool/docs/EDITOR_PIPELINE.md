@@ -31,7 +31,7 @@ Người dùng nhấn mạnh (2026-10-25) giữ nguyên hành vi này; khóa b�
 - Gỡ hết điểm rồi undo tiếp: rời bản nháp, undo chuyển sang lịch sử chung (ví dụ hoàn tác cả polygon vừa hoàn tất trước đó). Polygon đã hoàn tất được hoàn tác cả vùng bằng một bước.
 - Esc hủy bản nháp. Đổi sang công cụ khác ngoài Pan cũng hủy bản nháp; Pan giữ bản nháp.
 - “Hoàn tất & Tiếp theo” bị khóa khi đang có điểm nháp (undo cục bộ). Nút **Review** cạnh nó (thay “‹ Quay lại” từ 2026-11-25) và tab Review cũng bị khóa trong lúc đó.
-- **Tab Review (người dùng yêu cầu 2026-11-25):** panel phải có 2 tab **Vùng chọn · Review**, đổi tại chỗ. Tab Review: canvas chỉ xem, 3 chế độ màu duyệt, kết luận **Đạt & Tiếp theo** (được cả từ Bản nháp khi đang giữ khóa) / **Cần sửa**. Chọn công cụ vẽ (V, P, B, R, C, A) quay về Gán nhãn. Save policy không đổi: sang tab Review lưu phần sửa treo như mọi lần đổi tab. Chi tiết: [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) §4b.
+- **Tab Review (người dùng yêu cầu 2026-11-25):** panel phải có 2 tab **Vùng chọn · Review**, đổi tại chỗ. Tab Review: canvas chỉ xem, 3 chế độ màu duyệt, kết luận **Đạt & Tiếp theo** (được cả từ Bản nháp khi đang giữ khóa) / **Cần sửa**. Chọn công cụ vẽ (V, P, B, R, C, A) quay về Gán nhãn. Save policy không đổi: sang tab Review lưu phần sửa treo như mọi lần đổi tab. Từ 2026-12-01 (người dùng xác nhận "/review là chỗ duyệt chính", tab Review theo cùng luật): ảnh chờ duyệt kế tiếp lấy cùng phạm vi `grouped=1` với tab Cần review ở Home và `/review` (`src/lib/review-flow.ts`). Chi tiết: [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) §4, §4b.
 
 ## Neo và Tự hoàn thiện — người dùng xác nhận 2026-11-12 (thay mục "Auto anchor" 2026-11-06 & 2026-11-07)
 
@@ -119,7 +119,27 @@ Chưa thử thao tác tay trên thiết bị thật; số đo dữ liệu thật
   - Đỉnh cách biên đích ≤ 2.5 px được kéo lên biên để seam tan. Kết quả giữ id, nhãn, meta, lỗ của đích và id các đỉnh không đổi.
   - Chỉ chạm tại một điểm (ra hai mảnh rời): mảnh mới là polygon riêng **cùng nhãn** (quyết định của agent).
   - Không chạm mask nào: tạo mask mới nhãn `w*` như P. Vẽ lọt hẳn trong mask: báo, không đổi gì.
-- **(−) trừ**:
+- **(−) cắt hoặc trừ — thay thế 2026-11-28 (người dùng xác nhận; cài đặt 2026-11-30, chưa commit/deploy).** Chi tiết: [PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md](PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md) §4.3. Luật mới thay các gạch đầu dòng 2026-11-16 bên dưới ở những chỗ mâu thuẫn:
+  - **Đường mở = cắt, khép kín = trừ** (D4). Đường mở bao nhiêu điểm cũng được.
+    - Kết thúc **mở**: nhấp đúp ở điểm cuối, kể cả nhấp đúp ở chỗ mới (chấm điểm cuối rồi cắt ngay; quyết định của agent AD2, chỉ áp dụng ở Paint (−)), Enter, hoặc nút **Cắt theo đường**.
+    - Kết thúc **khép**: nhấp đúp lên **điểm đầu** khi có ≥ 3 điểm, hoặc nút **Khép kín & trừ** (AD1).
+    - Đường mở tự giao nhau thì bị từ chối (AD3).
+    - Lõi: `paint-subtract.ts`, `mask-cut.applyPolylineCut`, `polygon-paint` (`closed`).
+  - **Điểm đầu bắt buộc trên biên** của một mask không khóa (D5). Nhấp trong 14 px màn hình thì hít lên biên **kể cả khi nút nam châm tắt**. Nhấp xa biên thì bị từ chối, kèm thông báo và ✗ ở ô hướng dẫn. Các điểm sau theo nút nam châm như cũ. Hệ quả người dùng đã chấp nhận: không còn vẽ được polygon trừ nằm trọn giữa mask (tạo lỗ) bằng Paint (−).
+  - **Chỉ tách khi đường bám biên** (D6): nối được hai điểm biên thì tách; dừng giữa mask thì thành đường chờ như cũ.
+  - **Tách mọi mask đường nối được hai biên** (AD4, người dùng xác nhận 2026-12-01; thay "một mask đích" và ưu tiên mask chứa điểm đầu của 2026-11-30). Nếu trong số mask đường đi qua có mask đang chọn thì chỉ xét các mask đang chọn. Mỗi mask được đánh giá độc lập cùng đường chờ của chính nó: tách, thành đường chờ, hoặc lỗi (bỏ qua). Label mới của các mảnh lấy từ một bộ cấp label cho cả thao tác nên không trùng giữa các mask. Một bước history cho cả thao tác.
+  - **Đường chờ được giữ và cho nối tiếp** (người dùng xác nhận 2026-12-01): điểm đầu của bản nháp Paint (−) được nằm trên biên mask **hoặc trên một đường chờ** (đầu mút hoặc thân, trong tầm hít 14 px, kể cả khi tắt nam châm; `paint-subtract.subtractStartPoint`). Đường mới bắt đầu trên đường chờ được ghép với đường chờ trên cùng đồ thị nên nối được tới biên bên kia. Các điểm sau vẽ tự do. Guard 500 ms sau khi hoàn tất giữ nguyên (người dùng xác nhận 2026-12-01).
+  - **Mảnh tách nhận label mới** (D8), cho cả đường cắt lẫn polygon trừ làm vỡ mask:
+    - mảnh lớn nhất giữ id + label;
+    - mảnh khác nhận id mới + label kế tiếp cùng loại (`r1` → `r<max+1>`); meta bỏ `mainGroupId`/`wartId` (AD6);
+    - label không thuộc `r*`/`w*` thì giữ nguyên (AD5).
+  - **Hiển thị**: đường mở vẽ nét đỏ đứt, không tô (trước đây 2 điểm + con trỏ thành tam giác tô kín). Rê về điểm đầu của bản nháp ≥ 3 điểm thì xem trước hình khép tô đỏ. Vòng rỗng quanh điểm đầu báo chỗ nhấp đúp để khép.
+  - **Ô hướng dẫn** ở đầu sidebar phải (D7, `paint-subtract-hint.tsx`):
+    - nền tint + viền 1 px hổ phách đủ 4 cạnh;
+    - ✓/✗/○ cho "Điểm đầu trên biên mask" và "Điểm cuối trên biên để tách";
+    - hai nút **Cắt theo đường** và **Khép kín & trừ**;
+    - dữ liệu lấy từ prop tùy chọn `onPaintDraftChange` của canvas, chỉ phát khi giá trị đổi.
+- **(−) trừ** (2026-11-12/16, xem luật thay thế ở trên):
   - Trừ khỏi mọi mask không khóa mà polygon chồng lên. Ở giữa thì thành lỗ.
   - Cắt đôi thì mảnh lớn giữ id, mảnh còn lại là mask riêng cùng nhãn. Trừ hết thì xóa mask.
   - Mask tự chạm/tự cắt (≈26 % polygon prelabel vector hóa) gần vùng vẽ **không còn chặn thao tác**: Paint dùng hình học đã sửa (`maskClipGeometry`). Trước 2026-11-16 chỉ cần một mask như vậy nằm gần là báo "Biên mask … không hợp lệ" và bản nháp không bao giờ áp dụng được (đo: 52 % lần trừ trên dữ liệu thật bị từ chối — đây là lỗi "không hoàn tất được polygon ở chế độ trừ").
@@ -159,7 +179,7 @@ Chưa thử thao tác tay trên thiết bị thật; số đo dữ liệu thật
 - Đổi tool không được reset zoom/pan. Chỉ nút “Vừa khung hình” hoặc đổi sang file khác được fit lại.
 - Zoom vượt viewport phải hiện scrollbar ngang/dọc; Fit tự ẩn scrollbar. Từ 2026-11-05 (người dùng yêu cầu bật lại) đây là **thanh cuộn tự vẽ** ở mép canvas theo view ảo (`viewRef`), không phải cuộn gốc của trình duyệt (bị bỏ từ 2026-09-11 khi chuyển sang các lớp canvas cỡ màn hình): kéo thumb để cuộn, bấm vào rãnh để nhảy tới đó; phần đã kéo ra ngoài ảnh cũng tính vào chiều dài cuộn.
 - Con lăn: zoom; **Shift + con lăn** cuộn ngang; **Ctrl + Shift + con lăn** cuộn dọc (2026-11-05). Ctrl không kèm Shift vẫn là zoom (pinch trên touchpad gửi wheel có ctrlKey).
-- **Magnet (người dùng xác nhận 2026-11-05; phạm vi + độ mạnh sửa 2026-11-16):** trong Select (V), kéo node tới gần (≤ **6 px màn hình**, `MAGNET_RADIUS` — 10 px bị báo "hơi mạnh") một đỉnh của mask khác thì node dính đúng vào đỉnh đó (vòng xanh chỉ báo); khi kéo nhiều node, cả nhóm dịch cùng một đoạn theo node đang nắm. Không hút vào đỉnh của chính polygon đang kéo. Nút bật/tắt (icon nam châm) nằm dưới nút Lớp phủ ở góc trên trái; mặc định bật, nhớ theo trình duyệt (`select-magnet`). **Nút này tắt MỌI hít tự động** (người dùng xác nhận 2026-11-16, vì nút từng chỉ tắt magnet kéo node nên "không tắt được"): tắt magnet thì cả neo khi chấm điểm bằng P/Paint lẫn vòng chỉ báo khi rê cũng tắt — chấm đúng vị trí con trỏ, không chèn đỉnh vào mask khác. Giữ Shift (neo + tự hoàn thiện) và công cụ A (anchor) vẫn hít vì là thao tác chủ động. Không áp dụng cho kéo cả polygon; tắt khi đang neo bằng Shift. Hàm: `nearestMagnetVertex`, cổng chung `autoSnapTarget` trong canvas.
+- **Magnet (người dùng xác nhận 2026-11-05; phạm vi + độ mạnh sửa 2026-11-16):** trong Select (V), kéo node tới gần (≤ **6 px màn hình**, `MAGNET_RADIUS` — 10 px bị báo "hơi mạnh") một đỉnh của mask khác thì node dính đúng vào đỉnh đó (vòng xanh chỉ báo); khi kéo nhiều node, cả nhóm dịch cùng một đoạn theo node đang nắm. Không hút vào đỉnh của chính polygon đang kéo. Nút bật/tắt (icon nam châm) nằm dưới nút Lớp phủ ở góc trên trái; mặc định bật, nhớ theo trình duyệt (`select-magnet`). **Nút này tắt MỌI hít tự động** (người dùng xác nhận 2026-11-16, vì nút từng chỉ tắt magnet kéo node nên "không tắt được"): tắt magnet thì cả neo khi chấm điểm bằng P/Paint lẫn vòng chỉ báo khi rê cũng tắt — chấm đúng vị trí con trỏ, không chèn đỉnh vào mask khác. Giữ Shift (neo + tự hoàn thiện) và công cụ A (anchor) vẫn hít vì là thao tác chủ động. **Ngoại lệ 2026-11-28 (người dùng xác nhận, D5):** điểm đầu của bản nháp Paint (−) luôn hít biên mask không khóa, kể cả khi nút nam châm tắt. Không áp dụng cho kéo cả polygon; tắt khi đang neo bằng Shift. Hàm: `nearestMagnetVertex`, cổng chung `autoSnapTarget` trong canvas.
 - **Thông báo của editor** hiện trong sidebar phải, thay cho hai đoạn gợi ý cũ (Ctrl+Z… / Di chuột lên điểm…) (người dùng xác nhận 2026-11-05); chưa có thông báo thì ô đó hiện gợi ý ngắn theo công cụ; nút × ẩn thông báo. Toast nổi chỉ còn khi sidebar phải thu gọn, đang ở bước khác, hoặc màn hình ≤ 760 px (sidebar ẩn), để lỗi lưu không bị mất.
 
 ## Invariant khi sửa conflict

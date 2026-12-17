@@ -149,6 +149,42 @@ describe('explicit Drive exports', () => {
     expect(zip.file('images/file.png')).not.toBeNull();
   });
 
+  // Người dùng xác nhận 2026-12-01: ảnh Cần review chỉ nằm trong database, không vào ZIP đầy đủ, không lên Drive.
+  const withStates = (...states: string[]) => {
+    const base = mocks.rows[0];
+    mocks.rows = states.map((state) => ({ ...base, file_id: state, external_key: state.toLowerCase(), annotation_status: state }));
+  };
+
+  it('leaves REVIEW images out of the full ZIP; DRAFT, DONE and UNSTARTED stay as before', async () => {
+    withStates('DRAFT', 'REVIEW', 'DONE', 'UNSTARTED');
+    const result = await createProjectExportArchive('p');
+    expect(result?.errors).toEqual([]);
+    const zip = await JSZip.loadAsync(result!.bytes);
+    expect(zip.file('annotations/review.json')).toBeNull();
+    expect(zip.file('masks/review.png')).toBeNull();
+    expect(zip.file('images/review.png')).toBeNull();
+    expect(zip.file('saved/review/segmentation.json')).toBeNull();
+    for (const stem of ['draft', 'done', 'unstarted']) expect(zip.file(`annotations/${stem}.json`)).not.toBeNull();
+    const manifest = (await zip.file('manifest.jsonl')!.async('string')).trim().split('\n').map((line) => JSON.parse(line).image_id);
+    expect(manifest).toEqual(['draft', 'done', 'unstarted']);
+    const wart = (await zip.file('wart-points.jsonl')!.async('string')).trim().split('\n').map((line) => JSON.parse(line).image_id);
+    expect(wart).toEqual(['draft', 'done', 'unstarted']);
+    const coco = JSON.parse(await zip.file('coco.json')!.async('string'));
+    expect(coco.images.map((image: { external_key: string }) => image.external_key)).toEqual(['draft', 'done', 'unstarted']);
+  });
+
+  it('sends only DRAFT and DONE to Drive: REVIEW and UNSTARTED are not uploaded or listed', async () => {
+    withStates('DRAFT', 'REVIEW', 'DONE', 'UNSTARTED');
+    const result = await syncProjectAnnotationsToDrive('p');
+    expect(result).toMatchObject({ exported: 2, updated: 2, errors: [] });
+    const uploads = mocks.upload.mock.calls as unknown as Array<[string, string, Uint8Array]>;
+    expect(uploads.map(([name]) => name).filter((name) => name.endsWith('.png')).sort()).toEqual(['done.png', 'draft.png']);
+    const text = (name: string) => new TextDecoder().decode(uploads.find(([file]) => file === name)![2]);
+    for (const name of ['manifest.jsonl', 'breakpoints.jsonl', 'wart-points.jsonl']) {
+      expect(text(name).trim().split('\n').map((line) => JSON.parse(line).image_id)).toEqual(['draft', 'done']);
+    }
+  });
+
   it('fails the download explicitly instead of silently omitting images whose assets cannot load', async () => {
     mocks.source.mockRejectedValueOnce(new Error('Source missing'));
     await expect(createProjectExportArchive('p')).rejects.toThrow('Source missing');

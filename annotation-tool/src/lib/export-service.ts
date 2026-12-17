@@ -72,6 +72,12 @@ async function loadProjectExport(projectId: string) {
   return { project, rows };
 }
 
+/**
+ * Ảnh Cần review (`REVIEW`) chỉ nằm trong database: không vào ZIP đầy đủ, không lên Drive (người dùng xác nhận
+ * 2026-12-01). ZIP vẫn giữ ảnh `UNSTARTED` như trước; Drive vẫn bỏ `UNSTARTED` nên chỉ còn `DRAFT` + `DONE`.
+ */
+const isUnderReview = (row: ExportRow) => row.annotation_status === 'REVIEW';
+
 function parseRow(row: ExportRow) {
   const segmentation = JSON.parse(row.segmentation_json) as { humanAction: string; maskStorageKey?: string; maskOperations?: MaskOperation[]; wartPoints?: { state: string; points: Array<{ id: string; x: number; y: number }> } };
   const breakpoints = JSON.parse(row.breakpoints_json) as { state: string; points: Array<{ x: number; y: number }> };
@@ -148,7 +154,7 @@ export async function syncProjectAnnotationsToDrive(projectId: string) {
   let skipped = 0;
 
   for (const row of data.rows) {
-    if (row.annotation_status === 'UNSTARTED') continue;
+    if (row.annotation_status === 'UNSTARTED' || isUnderReview(row)) continue;
     try {
       const parsed = parseRow(row);
       manifestEntries.push(parsed.manifest);
@@ -225,6 +231,7 @@ export async function createProjectExportArchive(projectId: string, includeVersi
   const cocoAnnotations: ReturnType<typeof cocoInstance>[] = [];
 
   for (const row of data.rows) {
+    if (isUnderReview(row)) continue;
     try {
       const parsed = parseRow(row);
       const stem = safeFilename(row.external_key);

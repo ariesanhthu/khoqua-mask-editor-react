@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import EditorCanvas, { type CanvasViewInfo, type EditorCanvasHandle, type EditorCanvasSnapshot, type EditorHistoryState, type EditorTool } from '@/components/editor-canvas';
+import EditorCanvas, { type CanvasViewInfo, type EditorCanvasHandle, type EditorCanvasSnapshot, type EditorHistoryState, type PaintDraftInfo, type EditorTool } from '@/components/editor-canvas';
 import CanvasMinimap from '@/components/canvas-minimap';
 import { PaintModeIcon } from '@/components/paint-mode-icon';
 import { explainAutoAnchorPath, pointInMask } from '@/lib/polygon-geometry';
@@ -108,6 +108,8 @@ export default function BrowserCheck() {
   const [exported, setExported] = useState('');
   // Hiển thị cho script kiểm tra trình duyệt: undo/redo cục bộ khi đang chấm điểm polygon.
   const [history, setHistory] = useState<EditorHistoryState>({ local: false, canUndo: false, canRedo: false });
+  // Trạng thái bản nháp Paint (−) cho ô hướng dẫn (2026-11-28); script đọc qua thuộc tính data-paint-draft.
+  const [paintDraft, setPaintDraft] = useState<PaintDraftInfo | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [overlay, setOverlay] = useState({ opacity: 0.5, showMask: true, magnet: true });
   // Hiển thị ảnh (độ sáng + làm rõ biên) và minimap, như sidebar của workspace (người dùng xác nhận 2026-11-16).
@@ -185,6 +187,7 @@ export default function BrowserCheck() {
       {(['label', 'twoTone', 'warmCool'] as const).map((value) => (
         <button key={value} data-colors={value} aria-pressed={colorMode === value} onClick={() => setColorMode(value)}>Colors {value}</button>
       ))}
+      <span data-paint-draft={JSON.stringify(paintDraft)} hidden />
     </div>
     <p>Mode={mode}; tool={tool}; masks={polygons.length}; holes={polygons.reduce((n, p) => n + (p.holes?.length ?? 0), 0)}; center filled={String(polygons.some((p) => pointInMask({ x: 400, y: 250 }, p)))}; zoom={zoom.toFixed(4)}</p>
     <p data-testid="history">history local={String(history.local)}; canUndo={String(history.canUndo)}; canRedo={String(history.canRedo)}; last={polygons.at(-1)?.label ?? '-'}:{polygons.at(-1)?.nodes.length ?? 0}; selected={selected.length}; totalNodes={polygons.reduce((sum, polygon) => sum + polygon.nodes.length, 0)}; maxNodes={polygons.reduce((max, polygon) => Math.max(max, polygon.nodes.length + (polygon.holes ?? []).reduce((sum, hole) => sum + hole.length, 0)), 0)}</p>
@@ -196,12 +199,12 @@ export default function BrowserCheck() {
             initialHumanAction={scene.operations.length ? 'MODIFIED' : 'UNTOUCHED'} initialBreakpoints={breaks} initialOperations={scene.operations}
             tool={tool} paintMode={mode} maskOpacity={overlay.opacity} showMask={overlay.showMask} magnet={overlay.magnet} colorMode={colorMode}
             brightness={adjust.brightness} edgeStrength={adjust.edge} onViewChange={setView}
-            onChange={change} onSelectionChange={setSelected} onHistoryChange={setHistory} onReady={noop} onMessage={setMessage} onZoomChange={setZoom} />
+            onChange={change} onSelectionChange={setSelected} onHistoryChange={setHistory} onPaintDraftChange={setPaintDraft} onReady={noop} onMessage={setMessage} onZoomChange={setZoom} />
           : <EditorCanvas ref={ref} width={800} height={500} imageUrl={image} predictionUrl={blank}
             initialHumanAction="MODIFIED" initialBreakpoints={breaks} initialOperations={operations}
             tool={tool} paintMode={mode} maskOpacity={overlay.opacity} showMask={overlay.showMask} magnet={overlay.magnet} colorMode={colorMode}
             brightness={adjust.brightness} edgeStrength={adjust.edge} onViewChange={setView}
-            onChange={change} onSelectionChange={setSelected} onHistoryChange={setHistory} onReady={noop} onMessage={setMessage} onZoomChange={setZoom} />}
+            onChange={change} onSelectionChange={setSelected} onHistoryChange={setHistory} onPaintDraftChange={setPaintDraft} onReady={noop} onMessage={setMessage} onZoomChange={setZoom} />}
       </div>
     </div>
     <div style={{ width: 210, paddingTop: 8 }}>

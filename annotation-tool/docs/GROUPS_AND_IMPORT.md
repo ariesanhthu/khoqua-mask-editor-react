@@ -59,12 +59,12 @@ Không đổi (có chủ đích):
 
 Giữ token màu, bo góc, nút, thẻ ảnh theo UI Style Guide; chỉ sắp xếp lại luồng.
 
-- **Thanh dự án**: tên/chọn dự án (chỉ hiện ô chọn khi có hơn một dự án), thanh tiến độ hoàn tất, Làm mới.
-- **Người gán nhãn**: "Nhóm được giao cho bạn" → thẻ nhóm (số ảnh, thanh tiến độ, Chưa làm/Bản nháp/Hoàn tất, số ảnh đang được mở) → bấm **Mở nhóm** → danh sách ảnh của nhóm với bộ lọc có đếm số (Tất cả, Cần làm, Bản nháp, Hoàn tất, Đang được mở), tìm trong nhóm, nút **Làm ảnh tiếp theo** (ảnh chưa xong đầu tiên không ai đang mở). Ô "Tìm ảnh trong mọi nhóm" nằm ở trang tổng quan nhóm.
+- **Thanh dự án**: tên/chọn dự án (chỉ hiện ô chọn khi có hơn một dự án), thanh tiến độ hai đoạn Hoàn thành + Cần review (2026-12-01), Làm mới.
+- **Người gán nhãn**: "Việc của tôi" (trước 2026-12-01: "Nhóm được giao cho bạn") → thẻ nhóm (số ảnh, thanh tiến độ, Chưa làm/Bản nháp/Cần review/Hoàn thành, số ảnh đang được mở) → bấm **Mở nhóm** → danh sách ảnh của nhóm với bộ lọc có đếm số (Tất cả, Cần làm, Bản nháp, Cần review, Hoàn thành, Đang được mở), tìm trong nhóm, nút **Làm ảnh tiếp theo** (ảnh chưa xong đầu tiên không ai đang mở). Ô "Tìm ảnh trong mọi nhóm" nằm ở trang tổng quan nhóm.
 - **ADMIN** có thêm ba tab: *Nhóm & ảnh* (thẻ nhóm có danh sách người được giao, nút **Phân công**; thẻ **Chưa phân nhóm** với nút **Tự động chia nhóm** theo tên ảnh), *Nhập dữ liệu*, *Quản trị* (tạo dự án từ nguồn manifest và tạo người dùng như trước).
 - Nhóm đang xem được nhớ theo dự án (`localStorage` khóa `last-group-id:<projectId>`), nên bấm về Home từ editor sẽ quay lại đúng nhóm.
 - Panel **Dữ liệu dự án** (Kết nối Drive, Đồng bộ nguồn, Cập nhật Drive, Tải ZIP) giữ nguyên nút và câu chữ, đặt dưới danh sách nhóm. *Đồng bộ nguồn* ẩn với dự án tạo bằng tải thư mục (không có nguồn manifest). Drive vẫn chỉ ghi khi bấm *Cập nhật Drive* ở Home.
-- Trong một nhóm, ADMIN chọn ảnh qua ô ở góc trên bên phải thẻ, chọn người phụ trách rồi bấm **Giao ảnh**. Giao lại thay người phụ trách trước đó.
+- Trong một nhóm, ADMIN chọn ảnh qua ô ở góc trên bên phải thẻ, chọn người rồi bấm **Giao riêng** (trước 2026-12-01: "Giao ảnh"). Giao lại thay người được giao riêng trước đó. Thẻ ảnh và thẻ nhóm hiện cả người được giao cả nhóm lẫn người được giao riêng (2026-12-01, [REVIEW_AND_ASSIGNMENT.md](REVIEW_AND_ASSIGNMENT.md) §3.4). Trang tổng quan có thêm tab **Cần review / Hoàn thành** toàn dự án (§4 của tài liệu đó).
 - **Bỏ giao** cạnh tên người phụ trách gỡ giao riêng cho một ảnh, kể cả từ kết quả tìm kiếm hoặc với phân công cũ của ảnh chưa phân nhóm. **Bỏ giao riêng** trên thanh phân công áp dụng cho các ảnh đang chọn có người phụ trách. **Bỏ chọn** chỉ xóa lựa chọn trên màn hình.
 - Quyền từ phân công nhóm vẫn áp dụng sau khi bỏ giao riêng. **Làm ảnh tiếp theo** lọc ảnh khả dụng trước khi phân trang và ưu tiên ảnh được giao cho chính người dùng.
 

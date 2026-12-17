@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnnotationPolygon } from '@/types';
 import { polygonArea } from './geometry-primitives';
-import { applyLineCut, type CutSegment, type LineCutResult } from './mask-cut';
+import { applyLineCut, applyPolylineCut, type CutSegment, type LineCutResult } from './mask-cut';
 
 const polygon = (id: string, points: Array<[number, number]>, label = id): AnnotationPolygon => ({
   id,
@@ -76,12 +76,12 @@ describe('applyLineCut — Rule 2: đường 2 điểm trên biên chia mask, kh
     expect(result.polygons).toHaveLength(4);
   });
 
-  it('đường qua nhiều mask: lấy mask đang chọn, không chọn thì mask mà đường nằm trong nhiều nhất', () => {
+  it('đường qua nhiều mask: tách MỌI mask nó nối được hai biên; có mask đang chọn thì chỉ tách mask đang chọn (AD4, người dùng xác nhận 2026-12-01)', () => {
     const A = rectangle('A', 0, 0, 100, 100);
     const B = rectangle('B', 0, 120, 100, 320);
-    const dominant = split(applyLineCut([A, B], line(50, -10, 50, 330)));
-    expect(dominant.polygons[0]).toBe(A);
-    expect(dominant.polygons.filter((piece) => piece.label === 'B')).toHaveLength(2);
+    const both = split(applyLineCut([A, B], line(50, -10, 50, 330)));
+    expect(both.polygons.filter((piece) => piece.label === 'A')).toHaveLength(2);
+    expect(both.polygons.filter((piece) => piece.label === 'B')).toHaveLength(2);
     const chosen = split(applyLineCut([A, B], line(50, -10, 50, 330), { selectedIds: new Set(['A']) }));
     expect(chosen.polygons.at(-1)).toBe(B);
     expect(chosen.polygons.filter((piece) => piece.label === 'A')).toHaveLength(2);
@@ -158,5 +158,83 @@ describe('applyLineCut — Rule 3 & 5: chỉ tách ID khi thực sự phân tác
     // Đoạn dọc còn thừa bên dưới (50,50)→(50,70) tiếp tục chờ trên mảnh chứa nó.
     const leftover = [...crossed.pending.values()].flat();
     expect(leftover).toHaveLength(1);
+  });
+});
+
+// Đường gấp khúc trong Paint (−) (người dùng xác nhận 2026-11-28, D4/D6/D8): đường MỞ bao nhiêu điểm cũng là đường cắt;
+// tách khi nối được hai điểm biên; mảnh tách nhận id mới + label mới cùng loại.
+const pts = (...points: Array<[number, number]>) => points.map(([x, y]) => ({ x, y }));
+
+describe('applyPolylineCut — đường gấp khúc (2026-11-28)', () => {
+  it('biên → trong → trong → biên: tách đúng theo đường gấp khúc, không mất diện tích', () => {
+    const A = rectangle('A', 0, 0, 100, 100);
+    const result = split(applyPolylineCut([A], pts([30, 0], [30, 50], [70, 50], [70, 100])));
+    expect(result.polygons).toHaveLength(2);
+    expect(result.polygons.reduce((sum, piece) => sum + area(piece), 0)).toBeCloseTo(10000, 6);
+    // Mỗi mảnh có hai đỉnh gấp (30,50) và (70,50) của đường cắt.
+    for (const piece of result.polygons) {
+      expect(piece.nodes.some((node) => Math.abs(node.x - 30) < 1e-6 && Math.abs(node.y - 50) < 1e-6)).toBe(true);
+      expect(piece.nodes.some((node) => Math.abs(node.x - 70) < 1e-6 && Math.abs(node.y - 50) < 1e-6)).toBe(true);
+    }
+  });
+
+  it('đường gấp khúc dừng giữa mask: chưa tách, giữ làm đường chờ, không ID mới', () => {
+    const A = rectangle('A', 0, 0, 100, 100);
+    const result = applyPolylineCut([A], pts([30, 0], [30, 40], [60, 40]));
+    expect(result.kind).toBe('pending');
+    if (result.kind === 'pending') expect(result.pending.get('A')).toHaveLength(2);
+  });
+
+  it('đường mở tự giao nhau thì từ chối (AD3)', () => {
+    const A = rectangle('A', 0, 0, 100, 100);
+    const result = applyPolylineCut([A], pts([20, 0], [20, 80], [80, 80], [80, 30], [10, 30]));
+    expect(result.kind).toBe('error');
+    if (result.kind === 'error') expect(result.error).toMatch(/tự giao/);
+  });
+
+  it('mảnh mới nhận label mới cùng loại r*/w*, mảnh lớn giữ id + label; meta định danh cũ bị bỏ (D8, AD6)', () => {
+    const R = { ...rectangle('R', 0, 0, 100, 100), label: 'r1', meta: { semantic: 'main_flesh_band', mainGroupId: 1, source: 'model' as const } };
+    const other = { ...rectangle('O', 300, 300, 400, 400), label: 'r5' };
+    const result = split(applyPolylineCut([R, other], pts([30, -5], [30, 105])));
+    const pieces = result.polygons.filter((piece) => piece !== other);
+    const kept = pieces.find((piece) => piece.id === 'R')!;
+    const created = pieces.find((piece) => piece.id !== 'R')!;
+    expect(kept.label).toBe('r1');
+    expect(created.label).toBe('r6');
+    expect(created.meta).toEqual({ semantic: 'main_flesh_band', source: 'human' });
+  });
+
+  it('một đường chia mask lõm thành 3 mảnh: hai mảnh mới nhận hai label khác nhau', () => {
+    const U = { ...polygon('U', [[0, 0], [30, 0], [30, 60], [70, 60], [70, 0], [100, 0], [100, 100], [0, 100]]), label: 'w2' };
+    const result = split(applyPolylineCut([U], pts([-10, 40], [110, 40])));
+    expect(result.polygons).toHaveLength(3);
+    expect(result.polygons.map((piece) => piece.label).sort()).toEqual(['w2', 'w3', 'w4']);
+  });
+
+  it('AD4: đường qua hai mask r* chạm nhau tách cả hai; label mới không trùng giữa hai mask', () => {
+    const A = { ...rectangle('A', 0, 0, 100, 100), label: 'r1' };
+    const B = { ...rectangle('B', 100, 0, 200, 100), label: 'r2' };
+    const result = split(applyPolylineCut([A, B], pts([-5, 50], [205, 50])));
+    expect(result.polygons).toHaveLength(4);
+    expect(result.polygons.map((piece) => piece.label).sort()).toEqual(['r1', 'r2', 'r3', 'r4']);
+    expect(new Set(result.polygons.map((piece) => piece.id)).size).toBe(4);
+    expect(result.resultIds.sort()).toEqual(result.polygons.map((piece) => piece.id).sort());
+  });
+
+  it('AD4: mask đường chỉ đi vào rồi dừng thành đường chờ riêng; mask khác vẫn tách', () => {
+    const A = rectangle('A', 0, 0, 100, 100);
+    const B = rectangle('B', 100, 0, 200, 100);
+    const result = split(applyPolylineCut([A, B], pts([-5, 50], [150, 50])));
+    expect(result.polygons.filter((piece) => piece.label === 'A')).toHaveLength(2);
+    expect(result.polygons.filter((piece) => piece.label === 'B')).toHaveLength(1);
+    expect(result.pending.get('B')).toHaveLength(1);
+  });
+
+  it('nối tiếp đường chờ: đường thứ hai bắt đầu trên thân đường chờ, kết thúc trên biên thì tách', () => {
+    const A = rectangle('A', 0, 0, 100, 100);
+    const first = applyPolylineCut([A], pts([50, 0], [50, 60]));
+    if (first.kind !== 'pending') throw new Error('expected pending');
+    const second = split(applyPolylineCut([A], pts([50, 40], [100, 40]), { pending: first.pending }));
+    expect(second.polygons).toHaveLength(2);
   });
 });

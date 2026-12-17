@@ -31,14 +31,17 @@ import { labelsForKind, nextLabel, polygonLabelKind, type PolygonLabelKind } fro
 import { parseWebPolygonImport } from '@/lib/web-import';
 import type { PaintMode } from '@/lib/polygon-paint';
 import { reviewLabelSummary, type OverlayColorMode } from '@/lib/review-colors';
+import { nextReviewQuery, pickNextReviewFile } from '@/lib/review-flow';
 import { PAINT_ICON_PATHS } from './paint-mode-icon';
 import { formatTime, VersionFacts, VersionPreview } from './version-compare';
 import CanvasMinimap from './canvas-minimap';
+import PaintSubtractHint from './paint-subtract-hint';
 import { ANNOTATION_STATE_LABELS, readStoredColorMode, ReviewColorModes, ReviewLegend, storeColorMode } from './review-color-controls';
 import EditorCanvas, {
   type CanvasViewInfo,
   type EditorCanvasHandle,
   type EditorHistoryState,
+  type PaintDraftInfo,
   type EditorCanvasSnapshot,
   type EditorTool,
 } from './editor-canvas';
@@ -167,6 +170,8 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [history, setHistory] = useState<EditorHistoryState>({ local: false, canUndo: false, canRedo: false });
+  // Trạng thái bản nháp Paint (−) cho ô hướng dẫn ở đầu sidebar phải (người dùng xác nhận 2026-11-28, D7).
+  const [paintDraft, setPaintDraft] = useState<PaintDraftInfo | null>(null);
   const onPolygonComplete = useCallback(() => { setTool('select'); localStorage.setItem('editor-tool', 'select'); }, []);
   const zoomLabelRef = useRef<HTMLSpanElement>(null);
   const updateZoomLabel = useCallback((scale: number) => {
@@ -849,10 +854,11 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
     setShowMask(true);
     storeColorMode(mode);
   };
-  /** Ảnh Cần review kế tiếp không ai đang mở (trong phạm vi được giao), như nút cùng tên ở trang /review. */
+  /** Ảnh Cần review kế tiếp không ai đang mở (trong phạm vi được giao), như nút cùng tên ở trang /review.
+   *  Cùng phạm vi với tab Cần review ở Home (`grouped=1`, 2026-12-01): chung hàm với /review trong `review-flow.ts`. */
   const findNextReviewFile = async () => {
-    const result = await getFiles(bootstrap.file.projectId, { annotationState: 'REVIEW', lockState: 'AVAILABLE', page: '1', pageSize: '100' });
-    return result.items.find((file) => file.id !== fileId && file.assetState === 'READY')?.id ?? null;
+    const result = await getFiles(bootstrap.file.projectId, nextReviewQuery());
+    return pickNextReviewFile(result.items, fileId);
   };
   const openNextReview = async () => {
     if (navigating || findingNextReview) return;
@@ -1061,7 +1067,7 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
             readOnly={readOnly || reviewing || status === 'CONFLICT' || status === 'SYNCING' || navigating} tool={readOnly || reviewing ? 'pan' : tool} maskOpacity={opacity} showMask={showMask} magnet={magnet}
             colorMode={reviewing ? colorMode : 'label'}
             paintMode={paintMode} brightness={brightness} edgeStrength={edgeStrength}
-            onHistoryChange={setHistory} onPolygonComplete={onPolygonComplete} onViewChange={setCanvasView}
+            onHistoryChange={setHistory} onPaintDraftChange={setPaintDraft} onPolygonComplete={onPolygonComplete} onViewChange={setCanvasView}
             onChange={onEditorChange} onSelectionChange={setSelectedPolygonIds} onReady={onCanvasReady} onMessage={setToast} onZoomChange={updateZoomLabel} />
         </section>
 
@@ -1110,6 +1116,11 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
             </div>
           </div> : <fieldset className="control-panel-scroll" disabled={readOnly || status === 'CONFLICT' || status === 'SYNCING' || navigating}>
             {workspaceStep === 'mask' ? <>
+              {tool === 'brush' && paintMode === 'subtract' ? (
+                <PaintSubtractHint info={paintDraft}
+                  onCut={() => void canvasRef.current?.completePolygon({ closed: false })}
+                  onClose={() => void canvasRef.current?.completePolygon({ closed: true })} />
+              ) : null}
               {snapshot.humanAction === 'UNTOUCHED' && polygonCount === 0 ? <section className="decision-card">
                 <h2>Mask ban đầu đã sẵn sàng</h2>
                 <p>Giữ nguyên nếu mask đã đúng, hoặc chuyển sang polygon để chỉnh sửa trực tiếp trên cùng một lớp.</p>
@@ -1129,7 +1140,9 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
                     chưa có thông báo thì hiện gợi ý ngắn theo công cụ. */}
                 <div className={`panel-message ${toast ? 'has-message' : ''}`} role="status" aria-live="polite">
                   {toast ? <><span>{toast}</span><button type="button" aria-label="Ẩn thông báo" title="Ẩn thông báo" onClick={() => setToast('')}>×</button></> : <span>{tool === 'brush'
-                  ? `Paint đang ${paintMode === 'subtract' ? 'TRỪ (−): polygon vẽ xong được trừ khỏi các mask nó chồng lên; chỉ chấm 2 điểm xuyên qua mask rồi Enter thì TÁCH mask làm hai tại đường đó' : 'NỐI (+): polygon vẽ xong được nối vào mask nó chạm/chồng (mask khác không bị dính)'}. Nhấp chấm điểm (gần biên thì neo vào điểm đó), Shift + chuột trái để tự hoàn thiện dọc biên, nhấp đúp lên một điểm hoặc Enter để áp dụng. Phím = nối, - trừ.`
+                  ? (paintMode === 'subtract'
+                    ? 'Paint TRỪ (−): điểm đầu phải nằm trên biên mask hoặc trên đường chờ (tự hít). Đường MỞ, bao nhiêu điểm cũng được, là đường CẮT: nhấp đúp ở điểm cuối, Enter hoặc nút Cắt theo đường để tách mọi mask đường nối được hai biên (mảnh tách nhận label mới); đường dừng giữa mask thành đường chờ (nét đỏ), vẽ tiếp từ nét đó để nối. Khép về điểm đầu (nhấp đúp điểm đầu) để TRỪ phần bên trong. Shift + chuột trái tự hoàn thiện dọc biên. Phím = nối, - trừ.'
+                    : 'Paint NỐI (+): polygon vẽ xong được nối vào mask nó chạm/chồng (mask khác không bị dính). Nhấp chấm điểm (gần biên thì neo vào điểm đó), Shift + chuột trái để tự hoàn thiện dọc biên, nhấp đúp lên một điểm hoặc Enter để áp dụng. Phím = nối, - trừ.')
                   : history.local
                   ? 'Đang vẽ polygon: Ctrl+Z gỡ từng điểm; Ctrl+Y hoặc Ctrl+Shift+Z chấm lại; Esc để hủy. Giữ Shift và trỏ vào trong mask kế bên để xem đường bám biên từ điểm vừa chấm; Shift + chuột trái để chèn các điểm đó (chưa hoàn tất). Nhấp đúp lên một điểm hoặc Enter để hoàn tất.'
                   : tool === 'anchor'
@@ -1142,7 +1155,7 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
                   ? `Chế độ chỉnh sửa: kéo node để chỉnh; giữ Shift khi kéo để neo vào biên mask đang trỏ và tự hoàn thiện dọc biên; chuột phải lên điểm để xóa.${magnet ? ' Magnet bật: node dính vào điểm gần đó.' : ''} Ctrl+Z hoàn tác.`
                   : 'Ctrl+Z hoàn tác toàn cục; Ctrl+Y hoặc Ctrl+Shift+Z làm lại.'}</span>}
                 </div>
-                {tool === 'polygon' || tool === 'brush' ? <button className="button primary" onClick={() => void completePolygon()}>{tool === 'brush' ? (paintMode === 'subtract' ? 'Áp dụng: trừ khỏi mask' : 'Áp dụng: nối vào mask') : 'Hoàn tất polygon'}</button> : null}
+                {tool === 'polygon' || (tool === 'brush' && paintMode === 'add') ? <button className="button primary" onClick={() => void completePolygon()}>{tool === 'brush' ? 'Áp dụng: nối vào mask' : 'Hoàn tất polygon'}</button> : null}
                 <div className="section-title-row"><p>Thông tin đối tượng</p><span>{polygonCount} vùng</span></div>
                 <PolygonLabelEditor
                   key={`${selectedPolygonIds.join(',')}:${selectedPolygons.map((polygon) => `${polygon.label}:${Boolean(polygon.meta?.locked)}`).join(',')}`}
@@ -1210,7 +1223,7 @@ export default function EditorWorkspace({ fileId, userId, displayName, initialTa
       {helpOpen ? <div className="modal-backdrop help-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setHelpOpen(false); }}><section className="shortcut-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcut-title">
         <div className="shortcut-header"><div><span className="help-mark">?</span><span><h2 id="shortcut-title">Trợ giúp &amp; phím tắt</h2><p>Thao tác nhanh hơn trên vùng chú thích</p></span></div><button aria-label="Đóng trợ giúp" onClick={() => setHelpOpen(false)}>×</button></div>
         <div className="shortcut-content">
-          <section><h3>Phím tắt</h3><Shortcut keys={['V']} label="Chọn / chỉnh sửa" /><Shortcut keys={['H']} label="Di chuyển ảnh" /><Shortcut keys={['P']} label="Vẽ polygon" /><Shortcut keys={['B', '=']} label="Paint nối (+) vào mask" /><Shortcut keys={['E', '-']} label="Paint trừ (−) khỏi mask" /><Shortcut keys={['Shift', 'kéo']} label="Kéo điểm: neo + tự hoàn thiện" /><Shortcut keys={['1']} label="Gán label u vấu mới (w*)" /><Shortcut keys={['2']} label="Gán label vết gợn mới (r*)" /><Shortcut keys={['R']} label="Vẽ hình chữ nhật" /><Shortcut keys={['C']} label="Vẽ vòng tròn" /><Shortcut keys={['A']} label="Thêm & kéo điểm neo" />{/* <Shortcut keys={['M']} label="Đánh dấu point u vấu" /> */}<Shortcut keys={['Enter']} label="Hoàn tất polygon" /><Shortcut keys={['Esc']} label="Hủy thao tác" /><Shortcut keys={['Delete']} label="Xóa lựa chọn" /><Shortcut keys={['Ctrl', 'A']} label="Chọn tất cả polygon" /><Shortcut keys={['Ctrl', 'Z']} label={history.local ? "Hoàn tác điểm (cục bộ)" : "Hoàn tác toàn cục"} /><Shortcut keys={['Ctrl', 'Y']} label={history.local ? "Làm lại điểm (cục bộ)" : "Làm lại toàn cục"} /></section>
+          <section><h3>Phím tắt</h3><Shortcut keys={['V']} label="Chọn / chỉnh sửa" /><Shortcut keys={['H']} label="Di chuyển ảnh" /><Shortcut keys={['P']} label="Vẽ polygon" /><Shortcut keys={['B', '=']} label="Paint nối (+) vào mask" /><Shortcut keys={['E', '-']} label="Paint trừ (−): đường mở = cắt, khép = trừ" /><Shortcut keys={['Nhấp đúp', 'điểm đầu']} label="Paint (−): khép kín và trừ" /><Shortcut keys={['Shift', 'kéo']} label="Kéo điểm: neo + tự hoàn thiện" /><Shortcut keys={['1']} label="Gán label u vấu mới (w*)" /><Shortcut keys={['2']} label="Gán label vết gợn mới (r*)" /><Shortcut keys={['R']} label="Vẽ hình chữ nhật" /><Shortcut keys={['C']} label="Vẽ vòng tròn" /><Shortcut keys={['A']} label="Thêm & kéo điểm neo" />{/* <Shortcut keys={['M']} label="Đánh dấu point u vấu" /> */}<Shortcut keys={['Enter']} label="Hoàn tất polygon" /><Shortcut keys={['Esc']} label="Hủy thao tác" /><Shortcut keys={['Delete']} label="Xóa lựa chọn" /><Shortcut keys={['Ctrl', 'A']} label="Chọn tất cả polygon" /><Shortcut keys={['Ctrl', 'Z']} label={history.local ? "Hoàn tác điểm (cục bộ)" : "Hoàn tác toàn cục"} /><Shortcut keys={['Ctrl', 'Y']} label={history.local ? "Làm lại điểm (cục bộ)" : "Làm lại toàn cục"} /></section>
           <section className="usage-tips"><h3>Mẹo sử dụng</h3><p><Icon name="cursor" />Ở chế độ V, kéo khung qua các node để chọn nhiều polygon.</p><p><Icon name="polygon" />Chế độ P chỉ dùng để vẽ một polygon mới. Nhấp chuột trái chấm điểm; giữ Shift + trỏ vào trong mask kế bên rồi Shift + chuột trái để chèn các điểm bám biên còn trống (không gộp mask); nhấp đúp lên một điểm để hoàn tất.</p><p><Icon name="paint-add" />Chế độ B (Paint): vẽ polygon như P rồi nhấp đúp/Enter để nối (+) vào mask nó chạm; phím - chuyển sang trừ (−) để khoét hoặc cắt mask. Mask khác không bị dính vào.</p><p><Icon name="cursor" />Ở chế độ V, giữ Shift khi kéo một điểm để neo vào biên mask đang trỏ; cạnh tới điểm kề đã nằm trên biên đó tự bám theo biên.</p><p><Icon name="rectangle" />Chế độ R: Kéo chuột để vẽ nhanh mask hình chữ nhật.</p><p><Icon name="circle" />Chế độ C: Kéo chuột để vẽ mask hình tròn/oval. Giữ Shift để tạo vòng tròn đều, Alt để vẽ từ tâm.</p><p><Icon name="anchor" />Chế độ A (Điểm neo): Click lên viền mask để tạo anchor point và kéo tùy chỉnh hình dạng mask.</p><p><Icon name="layers" />Ẩn lớp phủ khi cần quan sát ảnh gốc.</p><p><Icon name="hand" />Dùng con lăn để zoom; Shift + con lăn để cuộn ngang; Ctrl + Shift + con lăn để cuộn dọc; kéo thanh cuộn ở mép canvas khi đã phóng to.</p></section>
         </div>
       </section></div> : null}

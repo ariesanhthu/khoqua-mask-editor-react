@@ -1,7 +1,7 @@
 import 'server-only';
 
 import type { FileGroupList, FileGroupSummary } from '@/types';
-import { ADMIN_ACCESS_SQL, FILE_ACCESS_SQL, GROUP_ACCESS_SQL } from './access-service';
+import { ADMIN_ACCESS_SQL, FILE_ACCESS_SQL, GROUP_ACCESS_SQL, isAdminAccount } from './access-service';
 import { generateId, getDb, nowISO, type AppDatabase } from './db';
 import { inferGroupName, isValidGroupName, normalizeGroupName } from './file-groups';
 
@@ -29,7 +29,7 @@ export async function ensureGroup(db: AppDatabase, projectId: string, name: stri
 export async function listGroups(projectId: string, userId: string): Promise<FileGroupList | null> {
   const db = await getDb();
   const now = nowISO();
-  const [project, rows, ungrouped, assignees] = await Promise.all([
+  const [project, rows, ungrouped, assignees, frameAssignees, admin] = await Promise.all([
     db.prepare<{ id: string }>('SELECT id FROM projects WHERE id = ?').get(projectId),
     db.prepare(`SELECT g.id, g.name,
         COUNT(df.id) AS total,
@@ -53,8 +53,25 @@ export async function listGroups(projectId: string, userId: string): Promise<Fil
       JOIN users u ON u.id = ga.user_id
       WHERE g.project_id = ? AND ${ADMIN_ACCESS_SQL}
       ORDER BY u.display_name`).all(projectId, userId),
+    // Người được giao riêng ảnh trong từng nhóm (2026-11-28): thẻ nhóm hiện cả hai nguồn phân công. Chỉ ADMIN.
+    db.prepare<{ group_id: string; user_id: string; display_name: string; files: number | string }>(`SELECT df.group_id, u.id AS user_id,
+        u.display_name, COUNT(*) AS files
+      FROM assignments a
+      JOIN dataset_files df ON df.id = a.dataset_file_id
+      JOIN datasets d ON d.id = df.dataset_id
+      JOIN users u ON u.id = a.user_id
+      WHERE d.project_id = ? AND df.group_id IS NOT NULL AND ${ADMIN_ACCESS_SQL}
+      GROUP BY df.group_id, u.id, u.display_name
+      ORDER BY u.display_name`).all(projectId, userId),
+    isAdminAccount(userId),
   ]);
   if (!project) return null;
+  const framesByGroup = new Map<string, NonNullable<FileGroupSummary['frameAssignees']>>();
+  for (const row of frameAssignees) {
+    const list = framesByGroup.get(row.group_id) ?? [];
+    list.push({ userId: row.user_id, displayName: row.display_name, files: Number(row.files) });
+    framesByGroup.set(row.group_id, list);
+  }
   const byGroup = new Map<string, FileGroupSummary['assignees']>();
   for (const row of assignees) {
     const list = byGroup.get(row.group_id) ?? [];
@@ -71,6 +88,8 @@ export async function listGroups(projectId: string, userId: string): Promise<Fil
     done: Number(row.done),
     locked: Number(row.locked),
     assignees: byGroup.get(String(row.id)) ?? [],
+    // Người không phải ADMIN không nhận trường này (giữ nguyên hình dạng dữ liệu cũ của họ).
+    ...(admin ? { frameAssignees: framesByGroup.get(String(row.id)) ?? [] } : {}),
   }));
   // Tên giống thường có số (8582, TVI8573…): sắp theo số tự nhiên thay vì thứ tự chuỗi của SQL.
   groups.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }));

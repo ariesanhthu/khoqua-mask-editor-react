@@ -4,6 +4,21 @@
 
 Yêu cầu người dùng: nút cạnh ZIP hiện có, dùng cho mọi vai trò, chỉ tải ảnh hoàn tất kèm polygon COCO JSON và ảnh gốc. Endpoint riêng `GET /api/projects/:projectId/export/completed`; dùng `annotations.status = 'DONE'` của bản hiện tại, không lấy bản lịch sử mới nhất thay thế. Quyền đọc nhóm lấy từ DB như danh sách ảnh. Giữ nguyên export ZIP đầy đủ và đồng bộ Drive (DRAFT/DONE).
 
+## Ảnh Cần review không được xuất (2026-12-01, người dùng xác nhận)
+
+"Ảnh cần review nằm trong database": ảnh `REVIEW` không vào ZIP đầy đủ, không lên Drive. Bộ lọc ở `export-service.ts` (`isUnderReview`).
+
+| Đường xuất | `UNSTARTED` | `DRAFT` | `REVIEW` | `DONE` |
+| --- | --- | --- | --- | --- |
+| Cập nhật Drive | không | có | **không** (trước 2026-12-01: có) | có |
+| Tải ZIP về máy | có, kèm prelabel (như cũ) | có | **không** (trước 2026-12-01: có) | có |
+| Tải ảnh hoàn tất | không | không | không | có |
+
+- Byte ảnh, mask, JSON của các ảnh còn được xuất không đổi. `manifest.jsonl`, `breakpoints.jsonl`, `wart-points.jsonl` và `coco.json` chỉ bỏ dòng của ảnh `REVIEW`.
+- **Hạn chế:** ảnh đã lên Drive trước khi chuyển sang `REVIEW` thì `masks/<ảnh>.png` cũ vẫn còn trên Drive. Lần Cập nhật Drive kế tiếp chỉ bỏ dòng của ảnh khỏi ba file `.jsonl`; không tự xóa file trên Drive.
+- Lịch sử version (`versions/` trong ZIP của ADMIN, nút Tải version `/versions/:id/export`) giữ nguyên, kể cả version của ảnh đang `REVIEW`.
+- Khóa bằng hai test trong `export-service.test.ts` (ZIP với 4 trạng thái; Drive với 4 trạng thái).
+
 Gói mới gồm `coco.json`, `images/*` nguyên byte và `polygons/*.json` giữ đầy đủ vector gốc; không tạo PNG/SVG/preview/audit/version. COCO dùng `cocoInstance`/`rasterizePolygons` hiện có để giữ lỗ, vùng nhỏ và instance chồng lấn. Chỉ đọc polygon set cuối cùng; dữ liệu raster/reset cũ thiếu polygon hiện hành báo lỗi có tên ảnh, không tự vector hóa hoặc lấy polygon lỗi thời. Không có ảnh DONE trả thông báo rõ; lỗi tải ảnh/kích thước/trùng tên phải hủy cả gói, không trả ZIP thiếu dữ liệu.
 
 Phân tích ảnh hưởng trước khi code: service/route mới, thêm hàm tải binary ở `api-client.ts` và nút ở `dashboard.tsx`; kiểm các consumer của client (dashboard/editor/admin/login), export-service/Drive/version, COCO import/export và quyền nhóm. Không đổi schema, DTO lưu, IndexedDB, khóa, canvas, dependency hoặc định dạng ZIP cũ. Test service/route bằng PGlite memory + mock asset; test client lỗi HTTP/offline; chạy đủ bốn cổng và canvas check cho thay đổi Trim đã có trước khi release.

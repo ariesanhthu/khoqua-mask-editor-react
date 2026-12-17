@@ -198,6 +198,11 @@ const pixelsAt = async (points) => {
     return ${JSON.stringify(points)}.map(([x, y]) => Array.from(context.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)));
   })()`);
 };
+const paintDraft = () => evaluate(`document.querySelector('[data-paint-draft]')?.getAttribute('data-paint-draft') ?? ''`);
+const multiClickImage = async (x, y, counts) => {
+  for (const clickCount of counts) { const p = (await imageToScreen(800, 500))(x, y); await click(p.x, p.y, { clickCount }); await sleep(90); }
+  await sleep(350);
+};
 const sameColor = (a, b) => a.every((value, index) => Math.abs(value - b[index]) <= 2);
 const polygonsNow = () => evaluate(`window.__polygons.map((p) => ({ id: p.id, label: p.label, nodes: p.nodes.length, holes: (p.holes ?? []).length }))`);
 const insideMask = (id, x, y) => evaluate(`(() => {
@@ -307,10 +312,17 @@ try {
   check('leaving Paint never re-vectorizes: every other mask keeps its id and node count', JSON.stringify(neighboursAfter) === JSON.stringify(neighboursBefore), JSON.stringify({ neighboursBefore, neighboursAfter }));
   await clickSelector('button[data-tool=brush]'); await sleep(300);
   await clickSelector('button[data-paint=subtract]'); await sleep(150);
-  for (const [x, y] of [[270, 220], [300, 220], [300, 280]]) await clickImage(x, y);
+  // D5 (người dùng xác nhận 2026-11-28): điểm đầu Paint (−) phải nằm trên biên mask; nhấp giữa mask bị từ chối. Thay kiểm
+  // cũ "Paint (−) inside a mask cuts a hole" (không còn vẽ được polygon trừ nằm trọn giữa mask bằng Paint (−)).
+  await clickImage(270, 250); await sleep(200);
+  s = await state();
+  check('Paint (−) first click away from a boundary is rejected (no draft point, hint shows ✗)',
+    field(s.history, 'local') === 'false' && /điểm đầu phải nằm trên biên/.test(s.message) && /"startRejected":true/.test(await paintDraft()), `${s.history} | ${s.message} | ${await paintDraft()}`);
+  // Polygon trừ KHÉP KÍN (D4): bắt đầu trên cạnh phải x = 320 của phần r1 vừa nối, khép bằng nhấp đúp lên điểm đầu.
+  for (const [x, y] of [[320, 220], [290, 220], [290, 280]]) await clickImage(x, y);
   {
     // Bản nháp (−) đỏ (ERASE_COLOR #f04438) để biết polygon sẽ trừ.
-    const p = (await imageToScreen(800, 500))(300, 220);
+    const p = (await imageToScreen(800, 500))(290, 220);
     const [pixel] = await pixelsAt([[p.x, p.y]]);
     check('Paint (−) draft is drawn red', pixel[0] > 200 && pixel[1] < 130 && pixel[2] < 130, JSON.stringify(pixel));
   }
@@ -318,19 +330,50 @@ try {
   await clickSelector('button[data-paint=subtract]'); await sleep(150);
   s = await state();
   check('switching + / − keeps the draft', field(s.history, 'local') === 'true', s.history);
-  await clickImage(270, 280);
+  await clickImage(320, 280);
+  await multiClickImage(320, 220, [1, 2]);
+  s = await state();
+  check('Paint (−) closed on its FIRST point subtracts the enclosed area and keeps the id', field(s.status, 'masks') === '6'
+    && !(await insideMask('0', 305, 250)) && await insideMask('0', 260, 250), `${s.status} | ${s.message}`);
+  // Đường MỞ gấp khúc (D4, 2026-11-28): Enter kết thúc đường mở = CẮT, không mất diện tích. Đường đi ngang r2 (x 550..600)
+  // hai lần → 3 mảnh; mảnh tách nhận label mới (D8). Nam châm TẮT: điểm đầu vẫn phải hít lên biên (D5) → r2 thêm một đỉnh.
+  const r2NodesBefore = (await polygonsNow()).find((p) => p.id === '1').nodes;
+  await clickSelector('button[data-overlay=magnet]'); await sleep(150);
+  await clickImage(540, 240);
+  check('magnet off: the first Paint (−) point still snaps onto the mask boundary (anchor vertex inserted)',
+    (await polygonsNow()).find((p) => p.id === '1').nodes === r2NodesBefore + 1 && field((await state()).history, 'local') === 'true');
+  for (const [x, y] of [[610, 240], [610, 260], [540, 260]]) await clickImage(x, y);
   await enter(); await sleep(400);
   s = await state();
-  check('Paint (−) inside a mask cuts a hole and keeps its id', field(s.status, 'masks') === '6' && field(s.status, 'holes') === '1'
-    && !(await insideMask('0', 285, 250)) && await insideMask('0', 260, 250), `${s.status} | ${s.message}`);
-  // Các điểm neo vào hai cạnh của r2 (x 550..600): polygon cắt ngang trọn bề rộng r2.
+  {
+    const pieces = (await polygonsNow()).filter((p) => /^r[0-9]+$/.test(p.label) && p.id !== '0');
+    check('Paint (−) open polyline + Enter cuts r2 twice: 3 masks, no area removed, split pieces get new labels',
+      field(s.status, 'masks') === '8' && pieces.filter((p) => p.label === 'r2').length === 1 && pieces.length === 3
+      && await evaluate(`window.__polygons.some((p) => { const r = p.nodes; let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i, i += 1) { if ((r[i].y > 250) !== (r[j].y > 250) && 575 < ((r[j].x - r[i].x) * (250 - r[i].y)) / (r[j].y - r[i].y) + r[i].x) c = !c; } return c; })`),
+      `${s.status} | ${JSON.stringify(pieces)} | ${s.message}`);
+  }
+  await ctrl('z'); await sleep(300);
+  check('one undo restores the polyline-cut mask', (await evaluate(masksOf)) === 6);
+  await clickSelector('button[data-overlay=magnet]'); await sleep(150);
+  // Cùng dải nhưng KHÉP về điểm đầu bằng nhấp đúp = TRỪ dải đó: r2 vỡ làm hai, mảnh nhỏ hơn nhận label mới (D8).
   for (const [x, y] of [[540, 240], [610, 240], [610, 260], [540, 260]]) await clickImage(x, y);
-  await enter(); await sleep(400);
+  await multiClickImage(540, 240, [1, 2]);
   s = await state();
-  const r2Pieces = (await polygonsNow()).filter((p) => p.label === 'r2').length;
-  check('Paint (−) across a mask splits it into two masks with the same label', field(s.status, 'masks') === '7' && r2Pieces === 2, `${s.status} | pieces=${r2Pieces} | ${s.message}`);
+  check('Paint (−) closed strip subtracts it: two masks, one keeps r2, the other gets a new label',
+    field(s.status, 'masks') === '7' && (await polygonsNow()).filter((p) => p.label === 'r2').length === 1, `${s.status} | ${s.message}`);
   await ctrl('z'); await sleep(300);
   check('one undo restores the split mask', (await evaluate(masksOf)) === 6);
+  {
+    // Sửa C1 (2026-11-28): bản nháp Paint (−) 2 điểm + con trỏ là ĐƯỜNG MỞ nét đứt, không tô tam giác đỏ.
+    const map = await imageToScreen(800, 500);
+    const c = map(226, 350);
+    const [before] = await pixelsAt([[c.x, c.y]]);
+    await clickImage(195, 350); await clickImage(240, 370);
+    const h = map(240, 330); await mouse('mouseMoved', h.x, h.y); await sleep(250);
+    const [after] = await pixelsAt([[c.x, c.y]]);
+    check('Paint (−) open line is drawn without fill (2 points + cursor is not a filled red triangle)', sameColor(before, after), JSON.stringify({ before, after }));
+    await escape(); await sleep(150);
+  }
   // Đường cắt 2 ĐIỂM trong chế độ trừ (người dùng xác nhận 2026-11-16): hai điểm neo lên hai biên của r1 (y=130,
   // tránh lỗ đã trừ ở trên); NHẤP ĐÚP LÊN CHÍNH ĐIỂM VỪA CHẤM hoàn tất (rule 2026-11-16: nhấp đúp lên bất kỳ
   // điểm nào, không chỉ điểm chấm từ trước) và tách r1 làm hai mảnh cùng label tại đúng đường đó.
@@ -338,8 +381,10 @@ try {
   { const p = (await imageToScreen(800, 500))(260, 130); await click(p.x, p.y, { clickCount: 1 }); await click(p.x, p.y, { clickCount: 2 }); }
   await sleep(400);
   s = await state();
+  // D8 (2026-11-28): mảnh lớn giữ r1, mảnh tách nhận label r* mới (trước đây cả hai cùng r1).
   const r1Pieces = (await polygonsNow()).filter((p) => p.label === 'r1').length;
-  check('Paint (−) with a 2-point line splits the mask at the cut', field(s.status, 'masks') === '7' && r1Pieces === 2, `${s.status} | pieces=${r1Pieces} | ${s.message}`);
+  const newRidge = (await polygonsNow()).filter((p) => /^r[0-9]+$/.test(p.label) && !['r1', 'r2'].includes(p.label)).length;
+  check('Paint (−) with a 2-point line splits the mask at the cut; the split piece gets a new label', field(s.status, 'masks') === '7' && r1Pieces === 1 && newRidge === 1, `${s.status} | r1=${r1Pieces} new=${newRidge} | ${s.message}`);
   await ctrl('z'); await sleep(300);
   check('one undo restores the line-split mask', (await evaluate(masksOf)) === 6);
   // Rule 3 (spec 2026-11-16): đường cắt từ biên vào GIỮA mask r2 chưa chia được mask → không mask/ID mới, đường
@@ -350,33 +395,57 @@ try {
   s = await state();
   check('a cut that ends inside the mask stays pending: no new mask, no new ID',
     field(s.status, 'masks') === '6' && (await polygonsNow()).filter((p) => p.label === 'r2').length === 1 && /đường chờ/.test(s.message), `${s.status} | ${s.message}`);
-  for (const [x, y] of [[575, 150], [605, 150]]) await clickImage(x, y);
-  await doubleClickImage(605, 150);
+  // Điểm đầu phải nằm trên biên (D5, 2026-11-28): đường thứ hai đi từ biên phải vào tới đầu đường chờ.
+  for (const [x, y] of [[605, 150], [575, 150]]) await clickImage(x, y);
+  await doubleClickImage(575, 150);
   s = await state();
-  const r2Split = (await polygonsNow()).filter((p) => p.label === 'r2');
+  // D8 (2026-11-28): mảnh giữ id gốc giữ r2, mảnh còn lại nhận label r* mới.
+  const r2Split = (await polygonsNow()).filter((p) => /^r[0-9]+$/.test(p.label) && p.label !== 'r1');
   check('a second cut joining the pending one separates the mask: two masks, distinct IDs, original ID kept by one',
     field(s.status, 'masks') === '7' && r2Split.length === 2 && r2Split[0].id !== r2Split[1].id && r2Split.some((p) => p.id === '1'), `${s.status} | ${JSON.stringify(r2Split)} | ${s.message}`);
   await ctrl('z'); await sleep(300);
   check('undo restores the mask split by combined cuts', (await evaluate(masksOf)) === 6);
+  // Nối tiếp đường chờ (người dùng xác nhận 2026-12-01): điểm đầu được nằm trên THÂN đường chờ (giữa mask, xa biên).
+  await escape(); await sleep(150);
+  for (const [x, y] of [[545, 180], [578, 180]]) await clickImage(x, y);
+  await doubleClickImage(578, 180);
+  await sleep(700);
+  await clickImage(562, 181);
+  await doubleClickImage(605, 205);
+  s = await state();
+  const r2Continued = (await polygonsNow()).filter((p) => /^r[0-9]+$/.test(p.label) && p.label !== 'r1');
+  check('a cut may START on the body of a pending line (not on a boundary) and completes the split',
+    field(s.status, 'masks') === '7' && r2Continued.length === 2, `${s.status} | ${JSON.stringify(r2Continued)} | ${s.message}`);
+  await ctrl('z'); await sleep(300);
+  await escape(); await sleep(150);
+  // AD4 (người dùng xác nhận 2026-12-01): một đường mở đi xuyên r1 VÀ r2 tách cả hai mask trong một lần.
+  for (const [x, y] of [[200, 210], [400, 212]]) await clickImage(x, y);
+  await doubleClickImage(612, 214);
+  s = await state();
+  const afterBoth = await polygonsNow();
+  const ridgeLabels = afterBoth.filter((p) => /^r[0-9]+$/.test(p.label)).map((p) => p.label);
+  check('one open line across r1 and r2 splits BOTH masks; every new piece gets its own new label',
+    Number(field(s.status, 'masks')) >= 8 && ridgeLabels.includes('r1') && ridgeLabels.includes('r2') && new Set(ridgeLabels).size === ridgeLabels.length,
+    `${s.status} | ${JSON.stringify(ridgeLabels)} | ${s.message}`);
+  await ctrl('z'); await sleep(300);
+  check('one undo restores both masks split by the same line', (await evaluate(masksOf)) === 6);
   // CHUỖI NHẤP THẬT (sửa 2026-11-17): chấm điểm rồi nhấp đúp ngay lên nó bị trình duyệt gộp thành clickCount
   // 1-2-3 (dblclick nổ ở cú thứ hai, cú thứ ba không có dblclick). Các kiểm trên dùng 1 rồi 1-2 nên không bắt được
   // lỗi "không hoàn tất được đường cắt 2 điểm". Tọa độ tính lại trước mỗi cú nhấp vì thông báo đẩy canvas.
-  const multiClickImage = async (x, y, counts) => {
-    for (const clickCount of counts) { const p = (await imageToScreen(800, 500))(x, y); await click(p.x, p.y, { clickCount }); await sleep(90); }
-    await sleep(350);
-  };
   await clickImage(545, 300);
   await multiClickImage(605, 300, [1, 2, 3]);
   s = await state();
   check('real double-click right after placing the 2nd point (click counts 1-2-3) applies the cut',
     field(s.status, 'masks') === '7' && field(s.history, 'local') === 'false', `${s.status} | ${s.history} | ${s.message}`);
   await ctrl('z'); await sleep(300);
-  // Nhấp đúp ở chỗ MỚI (1-2) chỉ chấm điểm thứ hai, không tự áp dụng (rule "nhấp đúp chỗ trống không hoàn tất").
+  // Paint (−) (AD2, 2026-11-28): nhấp đúp ở chỗ MỚI chấm điểm cuối VÀ kết thúc đường mở (cắt). P giữ luật cũ (kiểm bên dưới).
   await clickImage(545, 330);
   await multiClickImage(605, 330, [1, 2]);
   s = await state();
-  check('double-click on a NEW spot only places the point (no auto-apply)', field(s.status, 'masks') === '6' && field(s.history, 'local') === 'true', `${s.status} | ${s.history}`);
-  // …và nhấp đúp lên điểm ĐẦU của cùng bản nháp thì áp dụng (bất kỳ điểm nào của bản nháp).
+  check('Paint (−): double-click on a NEW spot places the end point and applies the cut', field(s.status, 'masks') === '7' && field(s.history, 'local') === 'false', `${s.status} | ${s.history} | ${s.message}`);
+  await ctrl('z'); await sleep(300);
+  // …nhấp đúp lên điểm ĐẦU của bản nháp 2 điểm cũng áp dụng (2 điểm luôn là đường mở).
+  await clickImage(545, 330); await clickImage(605, 330); await sleep(600);
   await multiClickImage(545, 330, [1, 2]);
   s = await state();
   check('double-click on the FIRST point of the 2-point draft applies the cut', field(s.status, 'masks') === '7' && field(s.history, 'local') === 'false', `${s.status} | ${s.history} | ${s.message}`);
@@ -391,6 +460,13 @@ try {
   await ctrl('z'); await sleep(300);
   await escape(); await sleep(150);
   check('real-click cut scenarios leave 6 masks after undo', (await evaluate(masksOf)) === 6);
+  // P giữ hợp đồng 2026-11-17: nhấp đúp ở chỗ MỚI chỉ chấm điểm, không hoàn tất.
+  await clickSelector('button[data-tool=polygon]'); await sleep(300);
+  await clickImage(650, 450);
+  await multiClickImage(700, 450, [1, 2]);
+  s = await state();
+  check('P: double-click on a NEW spot only places the point (no auto-apply)', field(s.status, 'masks') === '6' && field(s.history, 'local') === 'true', `${s.status} | ${s.history}`);
+  await escape(); await sleep(150);
   await clickSelector('button[data-tool=select]'); await sleep(300);
   await clickButtonText('Check PNG'); await sleep(500);
   s = await state();

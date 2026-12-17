@@ -27,6 +27,7 @@ import { applyAnchor, findAnchorTarget, type AnchorTarget, type CompletionFailur
 import type { CutSegment } from '@/lib/mask-cut';
 import { planNodeAnchorDrag, type NodeAnchorPlan } from '@/lib/node-anchor';
 import { applyPolygonPaint, type PaintMode } from '@/lib/polygon-paint';
+import { isClosingHover, pointReachesBoundary, subtractStartPoint } from '@/lib/paint-subtract';
 import { PolygonDraft } from '@/lib/polygon-draft';
 import { unpackPolygons } from '@/lib/polygon-pack';
 import { polygonBounds, preserveVectorIdentity, type PolygonBounds } from '@/lib/vector-identity';
@@ -47,6 +48,23 @@ export interface EditorHistoryState {
   canRedo: boolean;
 }
 
+/**
+ * Trạng thái bản nháp Paint (−) cho ô hướng dẫn ở sidebar (người dùng xác nhận 2026-11-28, D7). Chỉ phát khi giá trị
+ * đổi (không phát theo từng pointer-move). `active` = đang ở Paint (−).
+ */
+export interface PaintDraftInfo {
+  active: boolean;
+  points: number;
+  /** Điểm đầu đã nằm trên biên (luôn đúng khi có điểm: điểm đầu bắt buộc trên biên, D5). */
+  startOnBoundary: boolean;
+  /** Điểm cuối đã tới biên (sát biên hoặc ra ngoài mask) nên đường sẽ tách được. */
+  endOnBoundary: boolean;
+  /** Con trỏ đang ở điểm đầu của bản nháp ≥ 3 điểm: nhấp đúp sẽ khép và trừ. */
+  closingHover: boolean;
+  /** Cú nhấp gần nhất để đặt điểm đầu bị từ chối vì xa biên. */
+  startRejected: boolean;
+}
+
 export interface EditorCanvasHandle {
   exportMask(): Promise<Blob>;
   flushPendingEdits(): Promise<void>;
@@ -59,7 +77,8 @@ export interface EditorCanvasHandle {
   selectAllPolygons(): void;
   clearAllPolygons(): void;
   confirmNoBreakpoint(): void;
-  completePolygon(): boolean;
+  /** Paint (−): `closed: true` = khép kín và trừ, còn lại = đường mở (cắt). P/Paint (+) bỏ qua tham số. */
+  completePolygon(options?: { closed?: boolean }): boolean;
   cancelCurrentPath(): void;
   beginPolygonEdit(): number;
   selectPolygon(polygonId: string): void;
@@ -116,6 +135,8 @@ interface Props {
   onChange(snapshot: EditorCanvasSnapshot): void;
   onSelectionChange(polygonIds: string[]): void;
   onHistoryChange?(state: EditorHistoryState): void;
+  /** Trạng thái bản nháp Paint (−) cho ô hướng dẫn (2026-11-28); tùy chọn, trang khác không cần truyền. */
+  onPaintDraftChange?(info: PaintDraftInfo): void;
   onPolygonComplete?(): void;
   onReady(): void;
   onMessage(message: string): void;
@@ -330,6 +351,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
     onMessage,
     onReady,
     onHistoryChange,
+    onPaintDraftChange,
     onPolygonComplete,
     onSelectionChange,
     onZoomChange,
@@ -423,6 +445,17 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
   const draftTouchRef = useRef<{ id: string; time: number; count: number } | null>(null);
   /** Vừa hoàn tất bằng nhấp đúp: bỏ qua cú nhấp thừa của cùng chuỗi tại chỗ đó (không chấm điểm mồ côi mới). */
   const draftCompletedAtRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  /**
+   * Paint (−) (2026-11-28, quyết định của agent AD2): điểm vừa chấm và lúc chấm. Nhấp lần nữa trúng chính điểm đó trong
+   * DOUBLE_CLICK_MS = "nhấp điểm cuối bằng nhấp đúp" → kết thúc ĐƯỜNG MỞ (cắt). Chỉ ở Paint (−); P/Paint (+) giữ hợp đồng
+   * 2026-11-17 (nhấp đúp chỗ trống chỉ chấm điểm).
+   */
+  const draftLastAddedRef = useRef<{ id: string; time: number } | null>(null);
+  /** Cú nhấp đặt điểm đầu Paint (−) vừa bị từ chối vì xa biên (D5): ô hướng dẫn hiện ✗. */
+  const subtractStartRejectedRef = useRef(false);
+  const paintDraftKeyRef = useRef('');
+  /** Kết quả "điểm cuối tới biên" theo id điểm cuối: chỉ tính lại khi bản nháp đổi, không theo pointer-move. */
+  const endReachCacheRef = useRef<{ id: string; value: boolean } | null>(null);
   /**
    * Đường cắt CHỜ của Paint (−), theo id mask (spec người dùng 2026-11-16, Rule 3): đường 2 điểm chưa chia được mask
    * không tạo ID mới mà được giữ ở đây; mỗi đường mới được đánh giá cùng toàn bộ đường chờ (mask-cut.ts). Chỉ sống
@@ -635,8 +668,26 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
       const draftStroke = subtract ? ERASE_COLOR : '#6d4ef2';
       // Đang xem trước auto anchor: bản nháp kèm các điểm sẽ chèn; không kéo cạnh tới con trỏ (con trỏ nằm trong mask).
       const preview = autofill ? [...draft, ...autofill.nodes] : hover ? [...draft, { id: 'preview', ...hover }] : draft;
+      // Paint (−) (2026-11-28, D4): đường MỞ là đường cắt nên vẽ nét đứt không tô, không cạnh khép; chỉ khi con trỏ về
+      // điểm đầu của bản nháp ≥ 3 điểm mới xem trước hình khép kín tô đỏ (sẽ trừ). Trước đây 2 điểm + con trỏ = tam giác tô.
+      const closing = subtract && isClosingHover(draft, polygonCursorRef.current, 14 / view.scale);
       context.beginPath();
-      if (preview.length >= 3) {
+      if (subtract && !closing) {
+        preview.forEach((node, index) => index === 0 ? context.moveTo(node.x, node.y) : context.lineTo(node.x, node.y));
+        context.setLineDash([8 / view.scale, 5 / view.scale]);
+        context.lineWidth = 2 / view.scale;
+        context.strokeStyle = autofill ? '#10b981' : draftStroke;
+        context.stroke();
+        context.setLineDash([]);
+        if (draft.length >= 3) {
+          // Vòng rỗng quanh điểm đầu: nhấp đúp ở đây để khép kín và trừ.
+          context.beginPath();
+          context.arc(draft[0].x, draft[0].y, 9 / view.scale, 0, Math.PI * 2);
+          context.lineWidth = 1.5 / view.scale;
+          context.strokeStyle = draftStroke;
+          context.stroke();
+        }
+      } else if (subtract ? draft.length >= 3 : preview.length >= 3) {
         drawSmoothClosedPath(context, preview, 0.08, polygonsRef.current);
         context.globalAlpha = Math.min(0.72, Math.max(0.2, display.maskOpacity * 0.85));
         context.fillStyle = draftFill;
@@ -1388,8 +1439,33 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
         lastHistoryRef.current = key;
         onHistoryChange?.(state);
       }
+      if (onPaintDraftChange) {
+        const active = toolRef.current === 'brush' && paintModeRef.current === 'subtract';
+        const nodes = active ? draftRef.current.nodes : [];
+        const last = nodes.length >= 2 ? nodes[nodes.length - 1] : null;
+        let endOnBoundary = false;
+        if (last) {
+          if (endReachCacheRef.current?.id !== last.id) {
+            endReachCacheRef.current = { id: last.id, value: pointReachesBoundary(polygonsRef.current, last, 14 / viewRef.current.scale) };
+          }
+          endOnBoundary = endReachCacheRef.current.value;
+        }
+        const info: PaintDraftInfo = {
+          active,
+          points: nodes.length,
+          startOnBoundary: nodes.length > 0,
+          endOnBoundary,
+          closingHover: active && isClosingHover(nodes, polygonCursorRef.current, 14 / viewRef.current.scale),
+          startRejected: active && !nodes.length && subtractStartRejectedRef.current,
+        };
+        const infoKey = JSON.stringify(info);
+        if (infoKey !== paintDraftKeyRef.current) {
+          paintDraftKeyRef.current = infoKey;
+          onPaintDraftChange(info);
+        }
+      }
     });
-  }, [applyLayerTransforms, onHistoryChange, renderDraftLayer, renderMaskLayer, renderNow, renderVectorLayer, updateScrollbars]);
+  }, [applyLayerTransforms, onHistoryChange, onPaintDraftChange, renderDraftLayer, renderMaskLayer, renderNow, renderVectorLayer, updateScrollbars]);
 
   /** Content changed (polygons, selection, draft, tool): redraw outlines and the draft layer, not the photo. */
   const render = useCallback(() => {
@@ -2024,8 +2100,11 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
    * (người dùng xác nhận 2026-11-12). Không ghi pixel, không vector hóa lại, nên mask khác không bị dính.
    * Lỗi thì giữ nguyên bản nháp để sửa tiếp; thành công thì ở lại Paint.
    */
-  const commitPaintDraft = useCallback((draft: PolygonNode[]) => {
+  const commitPaintDraft = useCallback((draft: PolygonNode[], closed?: boolean) => {
+    const subtracting = paintModeRef.current === 'subtract';
     const result = applyPolygonPaint(polygonsRef.current, draft, paintModeRef.current, {
+      // Paint (−): mở = cắt, khép = trừ (2026-11-28). Đường cắt tách mọi mask nó nối được hai biên (AD4, 2026-12-01).
+      ...(subtracting ? { closed: Boolean(closed) } : {}),
       selectedIds: selectedPolygonIdsRef.current,
       newRegion: { label: nextLabel(polygonsRef.current, 'wart'), meta: { semantic: 'wart_flesh', source: 'human' } },
       bounds: { width, height },
@@ -2056,17 +2135,18 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
     return true;
   }, [commitPolygons, height, onMessage, render, width]);
 
-  const completePolygon = useCallback(() => {
+  const completePolygon = useCallback((options: { closed?: boolean } = {}) => {
     const draft = draftRef.current.nodes;
-    // Paint (−) với đúng 2 điểm là đường cắt tách mask (người dùng xác nhận 2026-11-16), không cần vòng kín.
-    const cutLine = toolRef.current === 'brush' && paintModeRef.current === 'subtract' && draft.length === 2;
-    if (draft.length < 3 && !cutLine) {
-      onMessage(toolRef.current === 'brush' && paintModeRef.current === 'subtract'
-        ? 'Cần 2 điểm (đường cắt tách mask) hoặc từ 3 điểm (polygon trừ).'
+    // Paint (−) (người dùng xác nhận 2026-11-28, D4): đường MỞ bao nhiêu điểm cũng là đường cắt; KHÉP về điểm đầu = trừ.
+    const subtracting = toolRef.current === 'brush' && paintModeRef.current === 'subtract';
+    const closed = subtracting && Boolean(options.closed);
+    if (subtracting ? draft.length < (closed ? 3 : 2) : draft.length < 3) {
+      onMessage(subtracting
+        ? (closed ? 'Cần ít nhất 3 điểm để khép kín và trừ.' : 'Đường cắt cần ít nhất 2 điểm.')
         : 'Đa giác cần ít nhất 3 node.');
       return false;
     }
-    const commit = toolRef.current === 'brush' ? commitPaintDraft : commitDraft;
+    const commit = toolRef.current === 'brush' ? (nodes: PolygonNode[]) => commitPaintDraft(nodes, closed) : commitDraft;
     if (vectorsCurrent()) return commit(draft);
     // Existing mask is still being turned into polygons: keep the draft and add it as soon as they are ready.
     onMessage('Đang cập nhật polygon từ mask… polygon sẽ được áp dụng ngay khi xong.');
@@ -2343,13 +2423,20 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
         const gap = Math.hypot(node.x - point.x, node.y - point.y);
         return gap <= snapTolerance && (!best || gap < Math.hypot(best.x - point.x, best.y - point.y)) ? node : best;
       }, null);
+      const subtracting = tool === 'brush' && paintModeRef.current === 'subtract';
       if (touched) {
         const previous = draftTouchRef.current;
         const count = previous && previous.id === touched.id && now - previous.time <= DOUBLE_CLICK_MS ? previous.count + 1 : 1;
         draftTouchRef.current = { id: touched.id, time: now, count };
-        if (count >= 2) {
+        // Paint (−) (AD2): cú nhấp thứ hai trúng ĐIỂM VỪA CHẤM trong DOUBLE_CLICK_MS = nhấp đúp ở điểm cuối → kết thúc đường mở.
+        const lastAdded = draftLastAddedRef.current;
+        const endDoubleClick = subtracting && draft.length >= 2 && lastAdded?.id === touched.id && now - lastAdded.time <= DOUBLE_CLICK_MS;
+        if (count >= 2 || endDoubleClick) {
           draftTouchRef.current = null;
-          if (completePolygon()) draftCompletedAtRef.current = { time: now, x: point.x, y: point.y };
+          draftLastAddedRef.current = null;
+          // Paint (−) (AD1): nhấp đúp lên ĐIỂM ĐẦU của bản nháp ≥ 3 điểm = khép kín và trừ; điểm khác = đường mở (cắt).
+          const closed = subtracting && touched.id === draft[0].id && draft.length >= 3;
+          if (completePolygon({ closed })) draftCompletedAtRef.current = { time: now, x: point.x, y: point.y };
           return;
         }
         render();
@@ -2357,8 +2444,20 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
       }
       // NEO (người dùng xác nhận 2026-11-12): gần biên mask thì điểm nối vào đúng điểm đó; rơi giữa cạnh thì mask kia
       // được chèn đỉnh này để hai mask chung điểm. Tắt magnet thì chấm đúng vị trí con trỏ.
-      const snap = autoSnapTarget(point, snapTolerance);
-      let effectivePoint = snap ? snap.point : point;
+      // Paint (−) (người dùng xác nhận 2026-11-28, D5): điểm ĐẦU bắt buộc trên biên mask không khóa, tự hít kể cả khi tắt
+      // nam châm; nhấp xa biên bị từ chối. Các điểm sau theo nút nam châm như cũ.
+      // Từ 2026-12-01 (người dùng xác nhận: giữ đường chờ, cho nối tiếp) điểm đầu cũng được nằm trên một đường chờ.
+      const forcedStart = subtracting && !draft.length;
+      const start = forcedStart ? subtractStartPoint(polygonsRef.current, pendingCutsRef.current, point, snapTolerance) : null;
+      if (forcedStart && !start) {
+        subtractStartRejectedRef.current = true;
+        onMessage('Paint (−): điểm đầu phải nằm trên biên mask hoặc trên đường chờ. Nhấp sát biên của một mask không khóa hoặc sát nét đỏ chờ.');
+        render();
+        return;
+      }
+      subtractStartRejectedRef.current = false;
+      const snap = forcedStart ? start!.anchor : autoSnapTarget(point, snapTolerance);
+      let effectivePoint = start ? start.point : snap ? snap.point : point;
       if (snap && !snap.vertexId) {
         const anchored = applyAnchor(polygonsRef.current, snap);
         effectivePoint = anchored.point;
@@ -2402,10 +2501,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
       if (!draftRef.current.nodes.length) draftToolRef.current = tool;
       draftRef.current.add(added);
       draftTouchRef.current = null;
-      // Paint (−) với đúng 2 điểm là đường cắt (người dùng xác nhận 2026-11-16): nhắc cách áp dụng.
-      if (tool === 'brush' && paintModeRef.current === 'subtract' && draftRef.current.nodes.length === 2) {
-        onMessage('Đường cắt 2 điểm: nhấp đúp lên một điểm, Enter hoặc nút Áp dụng để tách mask. Chấm tiếp nếu muốn vẽ polygon trừ.');
-      }
+      draftLastAddedRef.current = { id: added.id, time: now };
       render();
       return;
     }
@@ -2810,8 +2906,16 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
       }
       if (isDraftTool(tool)) {
         const snapTolerance = 14 / viewRef.current.scale;
-        // NEO: vòng chỉ báo tại điểm biên mà nhấp chuột sẽ nối vào (không có khi tắt magnet).
-        const snap = autoSnapTarget(point, snapTolerance);
+        // NEO: vòng chỉ báo tại điểm biên mà nhấp chuột sẽ nối vào (không có khi tắt magnet). Điểm đầu Paint (−) luôn hít
+        // biên (D5, 2026-11-28) nên vòng chỉ báo cũng hiện khi tắt magnet; từ 2026-12-01 cả khi trỏ sát đường chờ (vòng
+        // chỉ báo không kèm nhãn "Tạo anchor" vì không chèn đỉnh vào mask nào: ring -1).
+        let snap: AnchorTarget | null;
+        if (tool === 'brush' && paintModeRef.current === 'subtract' && !draftRef.current.nodes.length) {
+          const start = subtractStartPoint(polygonsRef.current, pendingCutsRef.current, point, snapTolerance);
+          snap = start ? start.anchor ?? { polygonId: '', ring: -1, edgeIndex: -1, point: start.point, vertexId: 'pending-cut' } : null;
+        } else {
+          snap = autoSnapTarget(point, snapTolerance);
+        }
         snapTargetRef.current = snap;
         const effectivePoint = snap ? snap.point : point;
 
@@ -3307,7 +3411,8 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
         deleteSelectedPoint();
       } else if (event.key === 'Enter' && isDraftTool(tool)) {
         event.preventDefault();
-        completePolygon();
+        // Paint (−): Enter kết thúc "như đang vẽ" = đường mở (cắt) (AD1, 2026-11-28).
+        completePolygon({ closed: false });
       } else if (event.key === 'Escape') {
         if (!draftRef.current.nodes.length && pendingCutsRef.current.size) {
           pendingCutsRef.current = new Map();
@@ -3482,7 +3587,7 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, Props>(function EditorCanvas
     deleteSelection: () => { if (!props.readOnly) deleteSelection(); },
     selectAllPolygons,
     clearAllPolygons,
-    completePolygon: () => !props.readOnly && completePolygon(),
+    completePolygon: (options?: { closed?: boolean }) => !props.readOnly && completePolygon(options),
     cancelCurrentPath,
     beginPolygonEdit: () => props.readOnly ? 0 : beginPolygonEdit(),
     selectPolygon,

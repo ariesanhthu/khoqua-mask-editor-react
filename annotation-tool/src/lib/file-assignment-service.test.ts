@@ -197,3 +197,43 @@ describe('từ chối giao không hợp lệ, không ghi gì', () => {
     expect(await assignmentRows('f4')).toEqual([]);
   });
 });
+
+describe('hiển thị người làm ở thẻ nhóm và tab toàn dự án (người dùng xác nhận 2026-11-28)', () => {
+  it('ADMIN nhận người giao riêng theo nhóm kèm số ảnh; người khác không nhận trường này', async () => {
+    as('admin', 'ADMIN');
+    await assign({ fileIds: ['f1', 'f2'], userId: 'an' });
+    await assign({ fileIds: ['f4'], userId: 'chi' });
+    const all = await listGroups('p1', 'admin');
+    // f3 đã giao riêng cho rv ở test duyệt phía trên.
+    expect(all?.groups.map((group) => [group.id, group.frameAssignees])).toEqual([
+      ['g1', [{ userId: 'an', displayName: 'Tên an', files: 2 }, { userId: 'rv', displayName: 'Tên rv', files: 1 }]],
+      ['g2', [{ userId: 'chi', displayName: 'Tên chi', files: 1 }]],
+    ]);
+    const own = await listGroups('p1', 'an');
+    expect(own?.groups.every((group) => group.frameAssignees === undefined)).toBe(true);
+  });
+
+  it('bỏ giao cả nhóm: thẻ nhóm vẫn còn người giao riêng (không trống), quyền giao riêng vẫn còn', async () => {
+    const { setGroupAssignees } = await import('./group-service');
+    await setGroupAssignees('p1', 'g1', [], 'admin');
+    const all = await listGroups('p1', 'admin');
+    const g1 = all?.groups.find((group) => group.id === 'g1');
+    expect(g1?.assignees).toEqual([]);
+    expect(g1?.frameAssignees?.map((user) => [user.userId, user.files])).toEqual([['an', 2], ['rv', 1]]);
+    as('an');
+    expect(await fileIds()).toEqual(['f1', 'f2']);
+    as('binh');
+    expect(await fileIds()).toEqual([]);
+    await setGroupAssignees('p1', 'g1', ['binh'], 'admin');
+    as('admin', 'ADMIN');
+    await assign({ fileIds: ['f1', 'f2', 'f4'], userId: null });
+  });
+
+  it('grouped=1 bỏ ảnh chưa phân nhóm (ADMIN), vẫn áp quyền xem cho người khác', async () => {
+    as('admin', 'ADMIN');
+    expect(await fileIds('/api/projects/p1/files?annotationState=UNSTARTED')).toEqual(['f1', 'f4', 'f5']);
+    expect(await fileIds('/api/projects/p1/files?annotationState=UNSTARTED&grouped=1')).toEqual(['f1', 'f4']);
+    as('binh');
+    expect(await fileIds('/api/projects/p1/files?annotationState=UNSTARTED&grouped=1')).toEqual(['f1']);
+  });
+});

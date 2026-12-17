@@ -7,7 +7,7 @@ import type {
   FileListItem, PaginatedResponse, LockAcquireResponse,
   HeartbeatResponse, EditorBootstrap, SaveDraftRequest,
   SaveDraftResponse, DoneRequest, DoneResponse, ApiError, CurrentUser, ProjectSummary,
-  DatasetImportResult, FileGroupList, FileGroupSummary, UserSummary, AnnotationState, ReviewDecision,
+  DatasetImportResult, FileGroupList, FileGroupSummary, UserSummary, AnnotationState, ReviewDecision, ProjectPeopleProgress,
 } from '@/types';
 
 /**
@@ -166,6 +166,11 @@ export async function importDatasetItem(projectId: string, form: FormData) {
 
 export async function getGroups(projectId: string) {
   return apiFetch<FileGroupList>(`/api/projects/${encodeURIComponent(projectId)}/groups`);
+}
+
+/** Tiến độ theo người (chỉ ADMIN). */
+export async function getPeopleProgress(projectId: string) {
+  return apiFetch<ProjectPeopleProgress>(`/api/projects/${encodeURIComponent(projectId)}/progress`);
 }
 
 export async function setGroupAssignees(projectId: string, groupId: string, userIds: string[]) {

@@ -1,6 +1,8 @@
 import type { AnnotationPolygon, PolygonNode } from '@/types';
 import { cachedPolygonBounds, pointInMask, polygonArea, polygonRings, projectOntoSegment } from './geometry-primitives';
 import { segmentIntersection, splitPolygonWithCut } from './polygon-geometry';
+import { createSplitLabelAllocator, splitPieceMeta } from './polygon-labels';
+import { isOpenPolylineSelfCrossing } from './paint-subtract';
 
 /**
  * TÁCH MASK BẰNG ĐƯỜNG CẮT trong Paint (−) — spec người dùng 2026-11-16 (Rule 2–5):
@@ -15,6 +17,14 @@ import { segmentIntersection, splitPolygonWithCut } from './polygon-geometry';
  *   3+ mảnh).
  * - Mảnh lớn nhất giữ ID gốc, các mảnh còn lại nhận ID mới từ cơ chế sẵn có (`createId` trong lõi tách); nhãn/meta
  *   giữ nguyên. Mask khác không bị đụng (cùng tham chiếu đối tượng).
+ *
+ * Cập nhật 2026-11-28 (người dùng xác nhận, docs/PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md D4/D6/D8):
+ * - Đường cắt là đường MỞ bao nhiêu điểm cũng được (`applyPolylineCut`); `applyLineCut` giữ chữ ký cũ cho đường 2 điểm.
+ *   Các đoạn liên tiếp đi vào cùng đồ thị; chỉ ĐIỂM ĐẦU và ĐIỂM CUỐI được đưa về biên/đường chờ. Đường tự giao bị từ chối.
+ * - Mảnh mới nhận label mới cùng loại (`createSplitLabelAllocator`), meta bỏ định danh instance cũ (`splitPieceMeta`).
+ * - AD4 (người dùng xác nhận 2026-12-01): đường tách MỌI mask không khóa mà nó nối được hai biên (có mask đang chọn thì
+ *   chỉ các mask đang chọn), mỗi mask đánh giá độc lập cùng đường chờ của nó. Thay cho "một mask đích" (luật 2026-11-16
+ *   và ưu tiên `startPolygonId` tạm thời ngày 2026-11-30).
  *
  * Giới hạn (báo rõ thay vì làm tạm): mô hình dữ liệu polygon không biểu diễn được khe hở rộng 0, nên đường chờ chỉ
  * sống trong phiên chỉnh sửa (không lưu); đường cắt chạm một LỖ của mask bị từ chối vì lõi tách chưa xử lý vòng lỗ.
@@ -195,36 +205,26 @@ function findSeparatingPath(nodes: GraphNode[], edges: GraphEdge[]): number[] | 
 const maskArea = (polygon: AnnotationPolygon) => Math.abs(polygonArea(polygon.nodes))
   - (polygon.holes ?? []).reduce((sum, hole) => sum + Math.abs(polygonArea(hole)), 0);
 
-/**
- * Áp một đường cắt 2 điểm lên mask đích (mask duy nhất đang chọn trong số bị cắt, không thì mask mà đường nằm trong
- * nhiều nhất), cùng toàn bộ đường chờ của mask đó.
- */
+/** Áp một đường cắt 2 điểm (chữ ký cũ, dùng chung lõi với đường gấp khúc). */
 export function applyLineCut(polygons: AnnotationPolygon[], line: CutSegment, options: LineCutOptions = {}): LineCutResult {
-  const tolerance = options.tolerance ?? 0;
-  const lineBounds = {
-    left: Math.min(line.a.x, line.b.x) - tolerance, right: Math.max(line.a.x, line.b.x) + tolerance,
-    top: Math.min(line.a.y, line.b.y) - tolerance, bottom: Math.max(line.a.y, line.b.y) + tolerance,
-  };
-  let candidates = polygons
-    .filter((polygon) => {
-      if (polygon.meta?.locked || polygon.nodes.length < 3) return false;
-      const bounds = cachedPolygonBounds(polygon);
-      return bounds.left <= lineBounds.right && bounds.right >= lineBounds.left && bounds.top <= lineBounds.bottom && bounds.bottom >= lineBounds.top;
-    })
-    .map((polygon) => ({ polygon, inside: insideLength(polygon, line) }))
-    .filter((item) => item.inside > SAME_POINT);
-  if (!candidates.length) return { kind: 'error', error: 'Đường cắt chưa đi qua mask nào (không khóa).' };
-  const selected = candidates.filter((item) => options.selectedIds?.has(item.polygon.id));
-  if (selected.length) candidates = selected;
-  const target = candidates.reduce((best, item) => (item.inside > best.inside ? item : best)).polygon;
+  return applyPolylineCut(polygons, [line.a, line.b], options);
+}
 
-  const waiting = options.pending?.get(target.id) ?? [];
-  const settled: CutSegment = {
-    a: settleEndpoint(target, line.a, waiting, tolerance),
-    b: settleEndpoint(target, line.b, waiting, tolerance),
-  };
-  if (distance(settled.a, settled.b) <= SAME_POINT) return { kind: 'error', error: 'Đường cắt quá ngắn.' };
-  const segments = [...waiting, settled];
+/** Kết quả trên MỘT mask: tách thành `pieces`, hoặc chưa tách (đường chờ mới = `segments`), hoặc lỗi. */
+type MaskCutOutcome =
+  | { kind: 'split'; pieces: AnnotationPolygon[]; leftovers: CutSegment[] }
+  | { kind: 'pending'; segments: CutSegment[] }
+  | { kind: 'error'; error: string };
+
+/** Đánh giá đường cắt trên một mask cùng đường chờ của chính mask đó (đồ thị đường cắt, tách lặp). */
+function cutOneMask(target: AnnotationPolygon, points: CutPoint[], waiting: CutSegment[], tolerance: number): MaskCutOutcome {
+  const settledPoints = points.map((point, index) => (index === 0 || index === points.length - 1
+    ? settleEndpoint(target, point, waiting, tolerance) : point));
+  const drawn = settledPoints.slice(1)
+    .map((point, index): CutSegment => ({ a: settledPoints[index], b: point }))
+    .filter((segment) => distance(segment.a, segment.b) > SAME_POINT);
+  if (!drawn.length) return { kind: 'error', error: 'Đường cắt quá ngắn.' };
+  const segments = [...waiting, ...drawn];
   const { nodes, edges } = buildGraph(target, segments);
   if (!edges.length) return { kind: 'error', error: 'Đường cắt chưa đi qua mask nào (không khóa).' };
   if (nodes.some((node) => node.hole)) {
@@ -255,38 +255,97 @@ export function applyLineCut(polygons: AnnotationPolygon[], line: CutSegment, op
     if (done) for (const index of path) nodes[index].boundary = true;
   }
 
+  if (pieces.length === 1) return failure ? { kind: 'error', error: failure } : { kind: 'pending', segments };
+  // Cạnh chưa dùng (đường còn dở) tiếp tục chờ trên mảnh chứa nó.
+  const leftovers = edges.filter((edge) => !edge.used).map((edge) => ({ a: nodes[edge.from].point, b: nodes[edge.to].point }));
+  return { kind: 'split', pieces, leftovers };
+}
+
+/**
+ * Áp một đường cắt MỞ (≥ 2 điểm). AD4 (người dùng xác nhận 2026-12-01): đường tách MỌI mask không khóa mà nó nối được
+ * hai biên, không chỉ một mask đích; nếu trong số mask đường đi qua có mask đang chọn thì chỉ xét các mask đang chọn.
+ * Mỗi mask được đánh giá độc lập cùng đường chờ của chính nó: tách, thành đường chờ (đường dừng giữa mask đó), hoặc lỗi.
+ * Label mới của các mảnh lấy từ MỘT bộ cấp label cho cả thao tác nên không trùng giữa các mask.
+ */
+export function applyPolylineCut(polygons: AnnotationPolygon[], line: CutPoint[], options: LineCutOptions = {}): LineCutResult {
+  const tolerance = options.tolerance ?? 0;
+  const points = line.filter((point, index) => index === 0 || distance(point, line[index - 1]) > SAME_POINT);
+  if (points.length < 2) return { kind: 'error', error: 'Đường cắt quá ngắn.' };
+  if (isOpenPolylineSelfCrossing(points)) {
+    return { kind: 'error', error: 'Đường cắt tự giao nhau. Vẽ lại, hoặc khép về điểm đầu để trừ.' };
+  }
+  const rawSegments = points.slice(1).map((point, index): CutSegment => ({ a: points[index], b: point }));
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const lineBounds = {
+    left: Math.min(...xs) - tolerance, right: Math.max(...xs) + tolerance,
+    top: Math.min(...ys) - tolerance, bottom: Math.max(...ys) + tolerance,
+  };
+  let candidates = polygons.filter((polygon) => {
+    if (polygon.meta?.locked || polygon.nodes.length < 3) return false;
+    const bounds = cachedPolygonBounds(polygon);
+    if (bounds.left > lineBounds.right || bounds.right < lineBounds.left || bounds.top > lineBounds.bottom || bounds.bottom < lineBounds.top) return false;
+    return rawSegments.reduce((sum, segment) => sum + insideLength(polygon, segment), 0) > SAME_POINT;
+  });
+  if (!candidates.length) return { kind: 'error', error: 'Đường cắt chưa đi qua mask nào (không khóa).' };
+  const selected = candidates.filter((polygon) => options.selectedIds?.has(polygon.id));
+  if (selected.length) candidates = selected;
+
   const pending = new Map<string, CutSegment[]>();
   for (const [id, list] of options.pending ?? []) {
-    if (id !== target.id && polygons.some((polygon) => polygon.id === id)) pending.set(id, list);
+    if (polygons.some((polygon) => polygon.id === id)) pending.set(id, list);
   }
-  if (pieces.length === 1) {
-    if (failure) return { kind: 'error', error: failure };
-    // Chưa chia được mask: không ID mới, không đổi polygon; giữ đường làm đường chờ của phiên.
-    pending.set(target.id, segments);
-    return {
-      kind: 'pending',
-      polygonId: target.id,
-      pending,
-      message: 'Đường cắt chưa chia được mask nên được giữ làm đường chờ (nét đỏ). Cắt tiếp tới khi nối kín hai biên; Esc để bỏ các đường chờ.',
-    };
+  const replaced = new Map<AnnotationPolygon, AnnotationPolygon[]>();
+  const nextLabel = createSplitLabelAllocator(polygons);
+  const splitLabels: string[] = [];
+  const resultIds: string[] = [];
+  let pendingId: string | null = null;
+  let firstError: string | null = null;
+  for (const target of candidates) {
+    const outcome = cutOneMask(target, points, pending.get(target.id) ?? [], tolerance);
+    if (outcome.kind === 'error') { firstError ??= outcome.error; continue; }
+    if (outcome.kind === 'pending') {
+      // Chưa chia được mask này: không ID mới, không đổi polygon; giữ đường làm đường chờ của phiên.
+      pending.set(target.id, outcome.segments);
+      pendingId ??= target.id;
+      continue;
+    }
+    // Mảnh lớn nhất giữ ID + label gốc; các mảnh còn lại giữ ID mới do lõi tách cấp và nhận label mới cùng loại (D8).
+    const largest = outcome.pieces.reduce((best, piece) => (maskArea(piece) > maskArea(best) ? piece : best));
+    const pieces = outcome.pieces.map((piece) => {
+      if (piece === largest) return { ...piece, id: target.id, label: target.label };
+      const label = nextLabel(target.label);
+      return label === target.label ? piece : { ...piece, label, meta: splitPieceMeta(piece.meta) };
+    });
+    pending.delete(target.id);
+    for (const segment of outcome.leftovers) {
+      const middle = { x: (segment.a.x + segment.b.x) / 2, y: (segment.a.y + segment.b.y) / 2 };
+      const owner = pieces.find((piece) => pointInMask(middle, piece));
+      if (owner) pending.set(owner.id, [...(pending.get(owner.id) ?? []), segment]);
+    }
+    replaced.set(target, pieces);
+    resultIds.push(...pieces.map((piece) => piece.id));
+    splitLabels.push(`${target.label} (${pieces.length} phần)`);
   }
 
-  // Mảnh lớn nhất giữ ID gốc; các mảnh còn lại giữ ID mới do lõi tách cấp.
-  const largest = pieces.reduce((best, piece) => (maskArea(piece) > maskArea(best) ? piece : best));
-  pieces = pieces.map((piece) => (piece === largest ? { ...piece, id: target.id } : piece));
-  // Cạnh chưa dùng (đường còn dở) tiếp tục chờ trên mảnh chứa nó.
-  for (const edge of edges) {
-    if (edge.used) continue;
-    const segment = { a: nodes[edge.from].point, b: nodes[edge.to].point };
-    const middle = { x: (segment.a.x + segment.b.x) / 2, y: (segment.a.y + segment.b.y) / 2 };
-    const owner = pieces.find((piece) => pointInMask(middle, piece));
-    if (owner) pending.set(owner.id, [...(pending.get(owner.id) ?? []), segment]);
+  if (replaced.size) {
+    return {
+      kind: 'split',
+      polygons: polygons.flatMap((polygon) => replaced.get(polygon) ?? [polygon]),
+      resultIds,
+      pending,
+      message: replaced.size === 1
+        ? `Đã tách mask ${splitLabels[0]} tại đường cắt.`
+        : `Đã tách ${replaced.size} mask tại đường cắt: ${splitLabels.join(', ')}.`,
+    };
   }
-  return {
-    kind: 'split',
-    polygons: polygons.flatMap((polygon) => (polygon === target ? pieces : [polygon])),
-    resultIds: pieces.map((piece) => piece.id),
-    pending,
-    message: `Đã tách mask ${target.label} thành ${pieces.length} phần tại đường cắt.`,
-  };
+  if (pendingId) {
+    return {
+      kind: 'pending',
+      polygonId: pendingId,
+      pending,
+      message: 'Đường cắt chưa chia được mask nên được giữ làm đường chờ (nét đỏ). Bắt đầu đường tiếp theo trên đường chờ hoặc trên biên rồi cắt tới khi nối kín hai biên; Esc để bỏ các đường chờ.',
+    };
+  }
+  return { kind: 'error', error: firstError ?? 'Đường cắt chưa đi qua mask nào (không khóa).' };
 }

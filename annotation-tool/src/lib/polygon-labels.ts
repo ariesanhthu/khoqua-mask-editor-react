@@ -29,6 +29,39 @@ export function nextLabel(polygons: AnnotationPolygon[], kind: PolygonLabelKind)
   return `${kind === 'ridge' ? 'r' : 'w'}${nextId}`;
 }
 
+/**
+ * MẢNH TÁCH NHẬN LABEL MỚI (người dùng xác nhận 2026-11-28, D8): khi Paint (−) — đường cắt hoặc polygon trừ — làm một
+ * mask vỡ thành nhiều mảnh, mảnh lớn nhất giữ id + label, mỗi mảnh còn lại nhận label kế tiếp CÙNG LOẠI (`r1` → `r7`).
+ * Số mới lớn hơn mọi số đang có trong `polygons` và mọi số đã cấp trong cùng thao tác (hai mảnh mới không trùng nhau).
+ * Label không thuộc `r*`/`w*` thì trả nguyên (quyết định của agent AD5: không suy ra được loại thì không bịa).
+ */
+export function createSplitLabelAllocator(polygons: readonly AnnotationPolygon[]): (label: string) => string {
+  const highest = { r: 0, w: 0 };
+  for (const polygon of polygons) {
+    const match = LABEL_PATTERN.exec(polygon.label.trim());
+    if (!match) continue;
+    const prefix = match[1].toLowerCase() as 'r' | 'w';
+    highest[prefix] = Math.max(highest[prefix], Number(match[2]));
+  }
+  return (label: string) => {
+    const match = LABEL_PATTERN.exec(label.trim());
+    if (!match) return label;
+    const prefix = match[1].toLowerCase() as 'r' | 'w';
+    highest[prefix] += 1;
+    return `${prefix}${highest[prefix]}`;
+  };
+}
+
+/**
+ * Meta của mảnh tách mang label mới: bỏ khóa định danh instance cũ (`mainGroupId`, `wartId`) để hai instance không trùng
+ * định danh, giữ phần còn lại, đánh dấu do người sửa (quyết định của agent AD6, 2026-11-28).
+ */
+export function splitPieceMeta(meta: AnnotationPolygon['meta']): NonNullable<AnnotationPolygon['meta']> {
+  const { mainGroupId: _group, wartId: _wart, ...rest } = meta ?? {};
+  void _group; void _wart;
+  return { ...rest, source: 'human' };
+}
+
 export function semanticForLabelKind(kind: PolygonLabelKind): 'main_flesh_band' | 'wart_flesh' {
   return kind === 'ridge' ? 'main_flesh_band' : 'wart_flesh';
 }

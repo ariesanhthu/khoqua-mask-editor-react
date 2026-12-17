@@ -94,6 +94,11 @@ export interface FileListItem {
   lock: LockState;
   assignment?: { userId: string; displayName: string };
   group?: { id: string; name: string };
+  /**
+   * Người lưu hoặc nộp mask gần nhất (`annotations.last_edited_by`, 2026-12-01). Không có khi ảnh chưa có annotation
+   * hoặc tài khoản không còn. Duyệt Đạt/Cần sửa không đổi người này. Chỉ để hiển thị, không ảnh hưởng quyền.
+   */
+  labeledBy?: { userId: string; displayName: string };
   latestRevision: number;
   latestVersionNumber: number;
 }
@@ -111,6 +116,42 @@ export interface FileGroupSummary {
   locked: number;
   /** Chỉ trả cho ADMIN. */
   assignees: Array<{ userId: string; displayName: string }>;
+  /**
+   * Người được giao riêng ảnh trong nhóm, kèm số ảnh (2026-11-28, để thẻ nhóm không "trống" khi bỏ giao cả nhóm).
+   * Chỉ ADMIN nhận trường này; người khác và dữ liệu cũ không có.
+   */
+  frameAssignees?: Array<{ userId: string; displayName: string; files: number }>;
+}
+
+/**
+ * Tiến độ một người trong dự án (2026-12-03, dashboard Tiến độ, chỉ ADMIN). `total` và các trạng thái đếm phần việc
+ * của người đó: ảnh giao riêng + ảnh của nhóm được giao, trừ ảnh đã giao riêng cho người khác.
+ */
+export interface PersonProgress {
+  userId: string;
+  displayName: string;
+  role: UserRole;
+  /** Số nhóm được giao cả nhóm trong dự án. */
+  groups: number;
+  /** Số ảnh được giao riêng trong dự án. */
+  frames: number;
+  total: number;
+  unstarted: number;
+  draft: number;
+  review: number;
+  done: number;
+  /** Ảnh trong phần việc cũng thuộc phần việc của người khác (nhóm giao cho nhiều người). */
+  shared: number;
+  /** Ảnh mà người này là người lưu/nộp mask gần nhất, trong toàn dự án. */
+  labeled: number;
+  lastSavedAt: string | null;
+  /** Ảnh người này đang mở (giữ khóa còn hạn). */
+  locked: number;
+}
+
+export interface ProjectPeopleProgress {
+  people: PersonProgress[];
+  generatedAt: string;
 }
 
 export interface FileGroupList {

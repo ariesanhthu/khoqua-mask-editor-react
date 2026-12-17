@@ -180,11 +180,11 @@ describe('applyPolygonPaint — đường cắt 2 điểm trong chế độ tr�
     expect('error' in through && /lỗ/.test(through.error)).toBe(true);
   });
 
-  it('đường qua nhiều mask: lấy mask đang chọn, không chọn thì mask mà đường nằm trong nhiều nhất', () => {
+  it('đường qua nhiều mask: tách mọi mask nó nối được hai biên; có mask đang chọn thì chỉ mask đang chọn (AD4, người dùng xác nhận 2026-12-01)', () => {
     const scene = [rectangle('A', 0, 0, 100, 100), rectangle('B', 0, 120, 100, 320)];
-    const dominant = ok(applyPolygonPaint(scene, ring([[50, -10], [50, 330]]), 'subtract', options()));
-    expect(dominant.polygons[0]).toBe(scene[0]);
-    expect(dominant.polygons.filter((piece) => piece.label === 'B')).toHaveLength(2);
+    const both = ok(applyPolygonPaint(scene, ring([[50, -10], [50, 330]]), 'subtract', options()));
+    expect(both.polygons.filter((piece) => piece.label === 'A')).toHaveLength(2);
+    expect(both.polygons.filter((piece) => piece.label === 'B')).toHaveLength(2);
     const picked = ok(applyPolygonPaint(scene, ring([[50, -10], [50, 330]]), 'subtract', options(['A'])));
     expect(picked.polygons.at(-1)).toBe(scene[1]);
     expect(picked.polygons.filter((piece) => piece.label === 'A')).toHaveLength(2);
@@ -248,5 +248,36 @@ describe('applyPolygonPaint — mask tự chạm không còn chặn thao tác (2
     const result = ok(applyPolygonPaint([pinched, neighbour], ring([[200, 20], [240, 20], [240, 80], [200, 80]]), 'add', options()));
     expect(result.polygons[0]).toBe(pinched);
     expect(area(result.polygons[1])).toBeCloseTo(10000 + 2400, 6);
+  });
+});
+
+// Paint (−) phân loại theo hình dạng (người dùng xác nhận 2026-11-28, D4): đường MỞ (closed: false, bao nhiêu điểm cũng
+// được) = cắt; hình KHÉP KÍN (closed: true) = trừ. Mảnh vỡ ra nhận label mới cùng loại (D8).
+describe('applyPolygonPaint — Paint (−) mở = cắt, khép = trừ (2026-11-28)', () => {
+  it('closed: false với 3 điểm là đường cắt: tách mask, không mất diện tích', () => {
+    const result = ok(applyPolygonPaint([rectangle('A', 0, 0, 100, 100)], ring([[30, -10], [30, 50], [30, 110]]), 'subtract', { ...options(), closed: false }));
+    expect(result.polygons).toHaveLength(2);
+    expect(result.polygons.reduce((sum, piece) => sum + area(piece), 0)).toBeCloseTo(10000, 6);
+  });
+
+  it('closed: true với 2 điểm thì báo cần ít nhất 3 điểm, không đổi gì', () => {
+    const result = applyPolygonPaint([rectangle('A', 0, 0, 100, 100)], ring([[30, -10], [30, 110]]), 'subtract', { ...options(), closed: true });
+    expect('error' in result && /3 điểm/.test(result.error)).toBe(true);
+  });
+
+  it('closed: true với 4 điểm là polygon trừ (bớt diện tích), như hành vi cũ', () => {
+    const result = ok(applyPolygonPaint([rectangle('D', 0, 0, 100, 100)], ring([[30, -10], [40, -10], [40, 110], [30, 110]]), 'subtract', { ...options(), closed: true }));
+    expect(result.polygons.reduce((sum, piece) => sum + area(piece), 0)).toBeCloseTo(9000, 6);
+  });
+
+  it('polygon trừ làm vỡ mask w3: mảnh lớn giữ id + w3, mảnh nhỏ nhận w<max+1> và bỏ wartId cũ', () => {
+    const W = { ...rectangle('W', 0, 0, 100, 100, 'w3'), meta: { semantic: 'wart_flesh', wartId: 3 } };
+    const other = rectangle('X', 500, 500, 600, 600, 'w7');
+    const result = ok(applyPolygonPaint([W, other], ring([[30, -10], [40, -10], [40, 110], [30, 110]]), 'subtract', { ...options(), closed: true }));
+    const kept = result.polygons.find((piece) => piece.id === 'W')!;
+    const created = result.polygons.find((piece) => piece.id !== 'W' && piece.id !== 'X')!;
+    expect(kept.label).toBe('w3');
+    expect(created.label).toBe('w8');
+    expect(created.meta).toEqual({ semantic: 'wart_flesh', source: 'human' });
   });
 });

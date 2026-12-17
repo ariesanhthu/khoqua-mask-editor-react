@@ -20,6 +20,7 @@ export default function GroupAssignDialog({ projectId, group, onClose, onSaved }
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const frameAssignees = group.frameAssignees ?? [];
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -59,9 +60,16 @@ export default function GroupAssignDialog({ projectId, group, onClose, onSaved }
   return (
     <dialog ref={dialog} className="assign-dialog" onCancel={onClose} aria-labelledby="assign-title">
       <header>
-        <p className="eyebrow">Phân công nhóm</p>
-        <h2 id="assign-title">{group.name}</h2>
-        <p>{group.total} ảnh · Người được chọn chỉ thấy và làm các ảnh của nhóm này.</p>
+        <h2 id="assign-title">Phân công nhóm {group.name}</h2>
+        <p>{group.total} ảnh · Người được chọn thấy mọi ảnh của nhóm này.</p>
+        {/* Quyền cộng dồn (người dùng xác nhận 2026-11-28): phân công nhóm không đụng ảnh giao riêng. */}
+        {frameAssignees.length ? (
+          <p className="assign-frame-note">
+            {frameAssignees.reduce((sum, person) => sum + person.files, 0)} ảnh đang giao riêng
+            ({frameAssignees.map((person) => `${person.displayName} · ${person.files}`).join(', ')}) giữ nguyên.
+            Bỏ ai khỏi nhóm thì họ vẫn giữ ảnh được giao riêng.
+          </p>
+        ) : null}
       </header>
       {error ? <p role="alert" className="notice warning">{error}</p> : null}
       <label className="assign-search">

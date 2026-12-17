@@ -23,7 +23,8 @@ import {
   type GeometryRing,
 } from './geometry-primitives';
 import { TOUCH_TOLERANCE } from './mask-anchor';
-import { applyLineCut, type CutSegment, type PendingCuts } from './mask-cut';
+import { applyPolylineCut, type CutSegment, type PendingCuts } from './mask-cut';
+import { createSplitLabelAllocator, splitPieceMeta } from './polygon-labels';
 
 /**
  * Paint (công cụ B) nối (+) / trừ (−) bằng polygon — người dùng xác nhận 2026-11-12. Thay cho tô pixel rồi vector
@@ -33,6 +34,11 @@ import { applyLineCut, type CutSegment, type PendingCuts } from './mask-cut';
  *   polygon chồng lên các mask khác (kể cả mask khóa) bị cắt bỏ nên chúng giữ nguyên. Không chạm mask nào thì tạo
  *   mask mới. Mảnh chỉ chạm đích tại một điểm thành polygon riêng cùng nhãn.
  * - subtract: trừ khỏi mọi mask không khóa bị chồng; trừ ở giữa thành lỗ, cắt đôi thì mảnh lớn giữ id.
+ *
+ * Paint (−) từ 2026-11-28 (người dùng xác nhận, docs/PLAN_20261128_ASSIGN_REVIEW_PAINT_CUT.md D4/D8): `closed: false`
+ * (đường MỞ, ≥ 2 điểm) = CẮT theo đường (`mask-cut.applyPolylineCut`); `closed: true` (KHÉP về điểm đầu, ≥ 3 điểm) = TRỪ.
+ * Không truyền `closed` thì giữ luật cũ 2026-11-16 (đúng 2 điểm = cắt, ≥ 3 = trừ) cho chỗ gọi cũ; canvas luôn truyền.
+ * Mảnh vỡ ra (cắt hoặc trừ) nhận label mới cùng loại; mảnh lớn nhất giữ id + label.
  *
  * Hàm thuần: trả mảng mới (thứ tự polygon giữ nguyên) hoặc `error` và không đổi gì.
  */
@@ -48,6 +54,8 @@ export interface PaintOptions {
   pendingCuts?: PendingCuts;
   /** Dung sai "gần" theo px ảnh cho đầu mút đường cắt (canvas truyền theo zoom). */
   tolerance?: number;
+  /** Chỉ cho chế độ trừ: true = hình khép kín (trừ), false = đường mở (cắt), không truyền = luật cũ theo số điểm. */
+  closed?: boolean;
 }
 
 export type PaintResult =
@@ -141,7 +149,11 @@ export function applyPolygonPaint(
 ): PaintResult {
   // Paint (−) với ĐÚNG 2 điểm = đường cắt TÁCH mask (người dùng xác nhận 2026-11-16): đường đi qua mask (hai
   // điểm trên/ngoài biên) thì mask được tách làm hai tại đúng hai giao điểm, mỗi mảnh nhận thêm điểm tại đó.
-  if (mode === 'subtract' && ring.length === 2) return cutWithLine(polygons, ring, options);
+  if (mode === 'subtract') {
+    const open = options.closed === undefined ? ring.length === 2 : !options.closed;
+    if (open) return cutWithLine(polygons, ring, options);
+    if (ring.length < 3) return { error: 'Cần ít nhất 3 điểm để khép kín và trừ.' };
+  }
   const drawnRing = normalizeRing(ring);
   if (!drawnRing) return { error: 'Polygon vẽ bị tự cắt hoặc quá nhỏ. Hãy vẽ lại.' };
   const { width, height } = options.bounds;
@@ -176,7 +188,7 @@ export function applyPolygonPaint(
  * chia được mask trả về NGUYÊN mảng polygon (không ID mới) kèm bản đồ đường chờ mới.
  */
 function cutWithLine(polygons: AnnotationPolygon[], line: Point[], options: PaintOptions): PaintResult {
-  const outcome = applyLineCut(polygons, { a: line[0], b: line[1] }, {
+  const outcome = applyPolylineCut(polygons, line, {
     selectedIds: options.selectedIds, pending: options.pendingCuts, tolerance: options.tolerance,
   });
   if (outcome.kind === 'error') return { error: outcome.error };
@@ -191,6 +203,7 @@ function subtract(polygons: AnnotationPolygon[], drawn: GeometryMultiPolygon, dr
   if (!affected.size) return { error: 'Polygon trừ chưa chồng lên mask nào (không khóa).' };
   const next: AnnotationPolygon[] = [];
   const resultIds: string[] = [];
+  const nextLabel = createSplitLabelAllocator(polygons);
   let removed = 0;
   for (let index = 0; index < polygons.length; index += 1) {
     const item = affected.get(index);
@@ -203,9 +216,12 @@ function subtract(polygons: AnnotationPolygon[], drawn: GeometryMultiPolygon, dr
     shapes.sort((a, b) => b.area - a.area);
     shapes.forEach((shape, order) => {
       const { holes, nodes } = shape;
+      // Mảnh vỡ ra nhận label mới cùng loại (D8); label không thuộc r*/w* giữ nguyên (AD5).
+      const label = order === 0 ? item.polygon.label : nextLabel(item.polygon.label);
       const created: AnnotationPolygon = order === 0
         ? { ...item.polygon, nodes, holes, meta: { ...item.polygon.meta, source: 'human' } }
-        : { id: createId(), label: item.polygon.label, nodes, ...(holes ? { holes } : {}), meta: { ...item.polygon.meta, source: 'human' } };
+        : { id: createId(), label, nodes, ...(holes ? { holes } : {}),
+          meta: label === item.polygon.label ? { ...item.polygon.meta, source: 'human' } : splitPieceMeta(item.polygon.meta) };
       if (!holes) delete created.holes;
       next.push(created);
       resultIds.push(created.id);
